@@ -1,0 +1,43 @@
+# --- Сборка ---
+build/
+out/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.exe
+
+# --- Модели (тяжёлые) ---
+models/*.gguf
+models/*.bin
+
+# --- Готовые бинарники whisper (не код) ---
+third_party/whisper-cublas-*/
+
+# --- Логи и временное ---
+*.log
+*.tmp
+*.bak
+STRUCTURE.txt
+
+# --- IDE ---
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# --- Python (если понадобится) ---
+__pycache__/
+*.pyc
+.venv/
+
+# --- Локальные конфиги ---
+config/local.*
+.env
