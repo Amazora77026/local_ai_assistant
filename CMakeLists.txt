@@ -6,23 +6,28 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# --- Куда класть артефакты ---
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
-#MSVC: UTF-8 для исходников (иначе русские строки превращаются в кракозябры)
+# --- MSVC: UTF-8 для исходников + макросы ---
 if(MSVC)
     add_compile_options(/utf-8 /W3)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()
 
+# --- Зависимости ---
 include(cmake/Dependencies.cmake)
 
-#Ядро ассистента (заглушки Месяца 1)
+# --- Ядро ассистента ---
 add_library(assistant_core STATIC
     src/llm/LlmEngine.cpp
     src/agent/ToolRegistry.cpp
     src/agent/AgentLoop.cpp
+    src/tools/OpenAppTool.cpp
+    src/tools/TypeTextTool.cpp
+    src/tools/FinishTool.cpp
 )
 target_include_directories(assistant_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -33,11 +38,16 @@ target_link_libraries(assistant_core PUBLIC
     nlohmann_json::nlohmann_json
 )
 
-#Точка входа
+# --- Точка входа ---
 add_executable(ai_assistant src/main.cpp)
 target_link_libraries(ai_assistant PRIVATE assistant_core)
 
-#Копируем config/ рядом с exe (после сборки)
+# --- WinAPI-библиотеки (после add_executable!) ---
+if(WIN32)
+    target_link_libraries(ai_assistant PRIVATE shell32 user32)
+endif()
+
+# --- Копируем config/ рядом с exe ---
 add_custom_command(TARGET ai_assistant POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
         ${CMAKE_CURRENT_SOURCE_DIR}/config

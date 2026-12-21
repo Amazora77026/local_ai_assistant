@@ -1,0 +1,1 @@
+build\bin\Release\ai_assistant.exe

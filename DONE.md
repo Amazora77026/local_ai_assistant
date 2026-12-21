@@ -62,8 +62,7 @@
 
 | Модель | Файл | Статус |
 |---|---|---|
-| Qwen2.5-7B-Instruct Q4_K_M (часть 1) | `qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf` | ✅ |
-| Qwen2.5-7B-Instruct Q4_K_M (часть 2) | `qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf` | ✅ |
+| Qwen2.5-7B-Instruct-Q4_K_M.gguf (цельный от bartowski) | ✅ |
 | Whisper large-v3-turbo | `ggml-large-v3-turbo.bin` | ✅ |
 
 **Важно:** split-GGUF — в `config/config.json` `model_path` должен указывать на **первый** файл (`...-00001-of-00002.gguf`), второй подхватится автоматически.
@@ -90,9 +89,9 @@
 - [x] `config/config.json`, `config/prompt.txt` — созданы
 
 **Не сделано (следующие шаги):**
-- [ ] `LlmEngine::chat()` — **реальная** загрузка Qwen2.5-7B + генерация через `llama_decode`
-- [ ] GBNF-грамматика для tool-call JSON
-- [ ] Tools: `open_app`, `type_text`, `finish`
+- [x] `LlmEngine::chat()` — **реальная** загрузка Qwen2.5-7B + генерация через `llama_decode`
+- [x] GBNF-грамматика для tool-call JSON
+- [x] Tools: `open_app`, `type_text`, `finish`
 - [ ] `AgentLoop::run()` — реальный агентный цикл
 - [ ] Демо: «открой блокнот и напиши привет»
 

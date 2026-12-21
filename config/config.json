@@ -1,5 +1,5 @@
 {
-	"model_path": "models/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf",
+	"model_path": "models/Qwen2.5-7B-Instruct-Q4_K_M.gguf",
 	"n_ctx": 8192,
 	"n_gpu_layers": 99,
 	"temperature": 0.2,
