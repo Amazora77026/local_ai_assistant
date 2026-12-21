@@ -14,7 +14,7 @@
 - RAM: 32 ГБ DDR5-6000
 - ОС: Windows 10 Pro 19045.6093
 
-**Инструменты (проверено 19.12.2026):**
+**Инструменты (проверено 19–21.12.2026):**
 
 | Инструмент | Версия | Статус |
 |---|---|---|
@@ -24,11 +24,12 @@
 | Git | 2.56.0.windows.2 | ✅ |
 | Tesseract | 5.4.0.20240606 (leptonica 1.84.1), языки: eng/osd/rus, в PATH | ✅ |
 | nvidia-smi | 16303 MiB, драйвер 610.47 | ✅ |
+| Ninja (опционально) | установлен, но не используется | — |
 
 **Заметки:**
 - Генератор CMake: `"Visual Studio 18 2026"` (VS 2026 v18).
-- CUDA UMD 13.3 < nvcc 13.5 — для своей сборки llama.cpp это нормально (собираем под 13.5).
-- Whisper сборка `whisper-cublas-12.4.0` — под CUDA 12.4. При ошибке `cublas64_12.dll not found` (Месяц 4) — докинуть DLL или собрать whisper из исходников под 13.5.
+- CUDA UMD 13.3 < nvcc 13.5 — сборка с флагом `-forward-slash-prefix-opts` работает.
+- Сборка проверена: `ai_assistant.exe` печатает `AI Assistant skeleton OK`, CUDA детектит RTX 5080 (compute capability 12.0, VRAM 16302 MiB).
 
 ---
 
@@ -36,15 +37,24 @@
 
 | Зависимость | Путь | Статус | Примечание |
 |---|---|---|---|
-| llama.cpp (исходники) | `third_party/llama.cpp/` | ✅ | CMakeLists.txt (11 КБ), include/llama.h (92 КБ), `--depth 1` |
-| ImGui | `third_party/imgui/` | ✅ | imgui.cpp (1.0 МБ), backends/imgui_impl_win32.cpp (52 КБ), backends/imgui_impl_dx11.cpp (36 КБ) |
-| nlohmann/json | `third_party/nlohmann_json/json.hpp` | ✅ | 953 436 байт |
-| SQLite amalgamation | `third_party/sqlite/` | ✅ | sqlite3.c (9.8 МБ), sqlite3.h (700 КБ) |
+| llama.cpp (submodule) | `third_party/llama.cpp/` | ✅ | **Форк** `Amazora77026/llama.cpp`, ветка `fix/msvc-moshi-include`. HEAD = `33b1eae` (поверх upstream `ca717f3`). Патч: `#include "llama-kv-cache.h"` в `src/models/moshi.cpp` |
+| ImGui | `third_party/imgui/` | ✅ | imgui.cpp, backends/imgui_impl_win32.cpp, backends/imgui_impl_dx11.cpp |
+| nlohmann/json | `third_party/nlohmann_json/nlohmann/json.hpp` | ✅ | **Переложен** из `json.hpp` в подпапку `nlohmann/` — стандартный путь для `#include <nlohmann/json.hpp>` |
+| SQLite amalgamation | `third_party/sqlite/` | ✅ | sqlite3.c, sqlite3.h, shell.c, sqlite3ext.h |
 | stb_image_write | `third_party/stb/stb_image_write.h` | ✅ | 80 947 байт |
 | cpp-httplib | `third_party/httplib/httplib.h` | ✅ | 930 048 байт |
 | whisper.cpp (готовая сборка) | `third_party/whisper-cublas-12.4.0-bin-x64/Release/` | ✅ | 1.9.6 |
 
-**Удалено:** `llama-b13512-bin-win-cuda-13.5-x64/` — не нужна, есть исходники.
+**Удалено:** `llama-b13512-bin-win-cuda-13.5-x64/` — не нужна, линкуем `llama` из исходников.
+
+**Submodule настройка (`.gitmodules`):**
+```ini
+[submodule "third_party/llama.cpp"]
+	path = third_party/llama.cpp
+	url = https://github.com/Amazora77026/llama.cpp.git
+	branch = fix/msvc-moshi-include
+```
+При клонировании: `git clone --recurse-submodules <url>` — подтянет форк с патчем.
 
 ---
 
@@ -56,47 +66,47 @@
 | Qwen2.5-7B-Instruct Q4_K_M (часть 2) | `qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf` | ✅ |
 | Whisper large-v3-turbo | `ggml-large-v3-turbo.bin` | ✅ |
 
-**Важно:** split-GGUF — обе части обязательны, запускать только с двумя файлами в одной папке.
+**Важно:** split-GGUF — в `config/config.json` `model_path` должен указывать на **первый** файл (`...-00001-of-00002.gguf`), второй подхватится автоматически.
 
 ---
 
 ## 3. Что сделано по месяцам
 
 ### Месяц 1 — Ядро LLM + скелет агента
-- [ ] CMake-скелет (корневой `CMakeLists.txt` + `cmake/Dependencies.cmake`)
-- [ ] `LlmEngine` — обёртка над `llama.h`
+
+**Скелет и сборка (закрыто):**
+- [x] CMake-скелет (`CMakeLists.txt`, `cmake/Dependencies.cmake`)
+- [x] `build.cmd` — скрипт сборки с флагами-обходниками
+- [x] Первая сборка с CUDA — ✅
+- [x] `ai_assistant.exe` печатает `AI Assistant skeleton OK`
+- [x] CUDA детектит RTX 5080
+
+**Код (заглушки готовы, реальная логика — впереди):**
+- [x] `Tool.h` — интерфейс инструмента (абстрактный класс)
+- [x] `ToolRegistry.h` / `.cpp` — реестр инструментов
+- [x] `LlmEngine.h` / `.cpp` — **заглушка** (только `llama_backend_init`, без загрузки модели)
+- [x] `AgentLoop.h` / `.cpp` — **заглушка** (`run()` возвращает строку `[stub]`)
+- [x] `main.cpp` — skeleton check (7 шагов: баннер, sqlite3, LlmEngine, ToolRegistry, AgentLoop, config.json, OK)
+- [x] `config/config.json`, `config/prompt.txt` — созданы
+
+**Не сделано (следующие шаги):**
+- [ ] `LlmEngine::chat()` — **реальная** загрузка Qwen2.5-7B + генерация через `llama_decode`
 - [ ] GBNF-грамматика для tool-call JSON
-- [ ] `Tool`, `ToolRegistry`
-- [ ] `AgentLoop` (история, лимиты, отмена)
 - [ ] Tools: `open_app`, `type_text`, `finish`
-- [ ] CLI-цикл, `config.json`, `prompt.txt`, лог в JSON-lines
+- [ ] `AgentLoop::run()` — реальный агентный цикл
 - [ ] Демо: «открой блокнот и напиши привет»
 
 ### Месяц 2 — Глаза + базовые руки
-- [ ] `ScreenContext` (WinAPI + Tesseract + UIA)
-- [ ] Tools: `read_screen`, `read_clipboard`, `write_clipboard`, `press_key`, `click`
-- [ ] Память сессии + суммаризация
-- [ ] `--dry-run`, sandbox, allowlist
-- [ ] Демо: «прочитай, что в блокноте, и перескажи»
+*(без изменений, см. ROADMAP.md)*
 
 ### Месяц 3 — Память и планирование
-- [ ] SQLite + эмбеддинги (`llama_get_embeddings`)
-- [ ] RAG по локальным файлам
-- [ ] Планировщик (разбиение задачи на шаги)
-- [ ] Few-shot в `examples.jsonl`
-- [ ] Демо: «найди в заметках X и напиши в блокнот»
+*(без изменений)*
 
 ### Месяц 4 — Интерфейс и голос
-- [ ] ImGui (Win32 + DX11)
-- [ ] whisper.cpp (STT) + TTS (Silero/SAPI5)
-- [ ] Tools: `find_window`, `focus_window`, `take_screenshot`, `run_shell`, `ask_user`
-- [ ] Логирование latency
-- [ ] Демо: голос → действие → голос
+*(без изменений)*
 
 ### Месяц 5 — Фарш и полировка
-- [ ] 2–3 stretch-модуля: ___ (заполнить при выборе)
-- [ ] README, демо-видео, презентация
-- [ ] Финальный сценарий-«вау»
+*(без изменений)*
 
 ---
 
@@ -106,6 +116,10 @@
 |---|---|---|
 | 19.12.2026 | Файл называется `ROADMAP.md`, а не `PROJECT_SPEC.md` | Так назвали при создании репо |
 | 19.12.2026 | Удалена готовая сборка `llama-b13512-bin-win-cuda-13.5-x64` | Не нужна: линкуем `llama` из исходников |
+| 21.12.2026 | `third_party/llama.cpp` → **форк** `Amazora77026/llama.cpp`, ветка `fix/msvc-moshi-include` | В upstream-коммите `ca717f3` файл `moshi.cpp` не собирается с MSVC (missing `llama-kv-cache.h`). Форк содержит патч |
+| 21.12.2026 | `nlohmann/json.hpp` переложен в `third_party/nlohmann_json/nlohmann/json.hpp` | Стандартный путь для `#include <nlohmann/json.hpp>`; без этого не компилируется `Tool.h` |
+| 21.12.2026 | Сборка требует флагов `-forward-slash-prefix-opts` (CUDA) и `/Zc:char8_t-` (MSVC) | Особенности связки CMake 4.5 + CUDA 13.5 + MSVC 19.51. Зафиксировано в `build.cmd` |
+| 21.12.2026 | `build.cmd` вместо ручных команд | Один скрипт: конфигурация + сборка + поиск exe. Режимы: `clean`, `reconf`, `run` |
 
 ---
 
@@ -119,9 +133,7 @@ dir /b models
 dir third_party\llama.cpp\CMakeLists.txt
 dir third_party\llama.cpp\include\llama.h
 dir third_party\imgui\imgui.cpp
-dir third_party\imgui\backends\imgui_impl_win32.cpp
-dir third_party\imgui\backends\imgui_impl_dx11.cpp
-dir third_party\nlohmann_json\json.hpp
+dir third_party\nlohmann_json\nlohmann\json.hpp
 dir third_party\sqlite\sqlite3.c
 dir third_party\stb\stb_image_write.h
 dir third_party\httplib\httplib.h
@@ -129,12 +141,132 @@ cmake --version
 nvcc --version
 tesseract --version
 tesseract --list-langs
-git --version
+git submodule status
+```
+
+**Ожидание:**
+- `third_party/llama.cpp` — submodule, хеш `33b1eae` (не `075e6c75` из upstream)
+- `third_party/nlohmann_json/nlohmann/json.hpp` — существует
+- `models/` — оба куска Qwen + whisper
+
+### Сборка и запуск
+
+```cmd
+:: Из "x64 Native Tools Command Prompt for VS 2026"
+cd /d C:\Users\dmitr\Downloads\AIP\local_ai_assistant
+build.cmd          :: обычная пересборка
+build.cmd clean    :: удалить build/ + собрать заново
+build.cmd run      :: собрать + запустить ai_assistant.exe
+```
+
+**Ожидаемый вывод `ai_assistant.exe`:**
+```
+========================================
+  AI Assistant - skeleton check
+========================================
+[check] sqlite3: 3.55.0
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 16302 MiB):
+[check] LlmEngine: backend initialized (model=models/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf)
+[check] ToolRegistry: 0 tools
+[check] AgentLoop: constructed, stop requested
+[check] config.json: model=models/qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf
+
+AI Assistant skeleton OK
 ```
 
 ---
 
 ## 6. Следующий шаг
 
-**Сейчас:** получить CMake-скелет Месяца 1, собрать, убедиться, что `main.exe` печатает `Jarvis skeleton OK` и линкует `llama` + `sqlite3`.
-**После этого:** реализовать `LlmEngine` (загрузка модели, токенизация, сэмплинг) и прогнать первый ответ от Qwen2.5-7B.
+**Сейчас (задание №14):** полный рерайт `LlmEngine.cpp` — реальная загрузка `Qwen2.5-7B` через `llama_model_load_from_file` + `llama_init_from_model`, реализация `chat()` через `llama_tokenize` → `llama_decode` → сэмплер (`llama_sampler_chain`) → `llama_token_to_piece`. Плюс временный тест в `main.cpp`: спросить «Say hello in 3 words» и напечатать ответ.
+
+**После этого:** GBNF-грамматика для tool-call JSON, первые инструменты (`open_app`, `type_text`, `finish`), реализация `AgentLoop::run()`, демо «открой блокнот и напиши привет». Это закроет Месяц 1.
+
+---
+
+## 7. Известные проблемы и обходные пути
+
+**Проблема:** сборка `llama.cpp` с CUDA 13.5 + CMake 4.5 + MSVC 19.51 падает с `nvcc fatal: A single input file is required...`
+**Обход:** флаг `-DCMAKE_CUDA_FLAGS="-forward-slash-prefix-opts"` в `build.cmd`. NVCC начинает воспринимать MSVC-опции (`/utf-8` и т.п.) как флаги, а не как входные файлы.
+
+**Проблема:** `llama.cpp` не собирается из-за `char8_t` в C++20 (`error C2664`, `error C2280` в `llama-chat.cpp`)
+**Обход:** флаг `-DCMAKE_CXX_FLAGS="/Zc:char8_t-"` в `build.cmd`.
+
+**Проблема:** `moshi.cpp` (в `llama.cpp`) не находит `llama_kv_cache`
+**Обход:** форк `Amazora77026/llama.cpp`, ветка `fix/msvc-moshi-include` — добавлен `#include "llama-kv-cache.h"` в `src/models/moshi.cpp` после `#include "models.h"`. Submodule указывает на этот форк.
+
+**Проблема:** `#include <nlohmann/json.hpp>` не находит файл
+**Обход:** `json.hpp` переложен в `third_party/nlohmann_json/nlohmann/json.hpp`.
+
+**Проблема:** post-commit hook (`.git/hooks/post-commit`) не срабатывает
+**Обход:** запускать `update-structure.cmd` вручную перед новым чатом. Hook не чинили — CRLF в файле мешает `sh.exe`.
+
+---
+
+## 8. Структура проекта (актуальная)
+
+```
+local_ai_assistant/
+├── .gitignore, .gitattributes, .gitmodules
+├── CMakeLists.txt               # корневой
+├── ROADMAP.md, DONE.md
+├── build.cmd                     # скрипт сборки
+├── update-structure.cmd          # генератор STRUCTURE.txt
+├── cmake/
+│   └── Dependencies.cmake        # llama, sqlite3, nlohmann_json, stb
+├── config/
+│   ├── config.json
+│   └── prompt.txt
+├── src/
+│   ├── main.cpp                  # skeleton check
+│   ├── llm/
+│   │   ├── LlmEngine.h
+│   │   └── LlmEngine.cpp         # ЗАГЛУШКА → рерайт в №14
+│   └── agent/
+│       ├── Tool.h                # абстрактный класс
+│       ├── ToolRegistry.h/.cpp   # реестр
+│       └── AgentLoop.h/.cpp      # ЗАГЛУШКА → реальный цикл позже
+├── third_party/
+│   ├── llama.cpp/                # submodule → форк с патчем
+│   ├── imgui/
+│   ├── nlohmann_json/nlohmann/json.hpp
+│   ├── sqlite/
+│   ├── stb/
+│   ├── httplib/
+│   └── whisper-cublas-12.4.0-bin-x64/Release/
+├── models/                       # в .gitignore
+│   ├── qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf
+│   ├── qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf
+│   └── ggml-large-v3-turbo.bin
+└── build/                        # в .gitignore, артефакты сборки
+    └── bin/Release/ai_assistant.exe
+```
+
+---
+
+## 9. Git-состояние (на 21.12.2026)
+
+**Ветка:** `main`, синхронизирована с `origin/main`.
+**Последний коммит:** «Month 1: skeleton compiles with CUDA; llama.cpp fork with moshi fix».
+**Submodule:** `third_party/llama.cpp` → `33b1eae` (ветка `fix/msvc-moshi-include`).
+
+**При клонировании на другой машине:**
+```cmd
+git clone --recurse-submodules <url>
+```
+или, если клонировали без флага:
+```cmd
+git submodule update --init --recursive
+```
+**Важно:** без `--recurse-submodules` папка `third_party/llama.cpp` будет пустой, сборка упадёт на `add_subdirectory`.
+
+---
+
+## 10. Что прикладывать в новый чат
+
+1. `ROADMAP.md` — план
+2. `DONE.md` (этот файл) — факт
+3. `STRUCTURE.txt` — генерируется `update-structure.cmd`
+
+**Стартовый запрос:**
+> Прочитай ROADMAP.md, DONE.md и STRUCTURE.txt — это контекст проекта. Продолжаем с раздела 6 DONE.md: [что делаем].

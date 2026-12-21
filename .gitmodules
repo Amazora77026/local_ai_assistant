@@ -1,3 +1,4 @@
 [submodule "third_party/llama.cpp"]
 	path = third_party/llama.cpp
-	url = https://github.com/ggml-org/llama.cpp.git
+	url = https://github.com/Amazora77026/llama.cpp.git
+	branch = fix/msvc-moshi-include

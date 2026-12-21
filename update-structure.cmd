@@ -4,7 +4,7 @@ cd /d "%~dp0"
 echo === PROJECT STRUCTURE ===
 echo Generated: %DATE% %TIME%
 echo.
-echo === TRACKED FILES (git ls-files) ===
+echo === TRACKED FILES ===
 git ls-files
 echo.
 echo === TOP-LEVEL ===
