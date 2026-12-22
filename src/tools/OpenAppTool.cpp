@@ -35,7 +35,7 @@ DirectCall OpenAppTool::match(const std::string& input, const std::string& norma
             rest = input.substr(verb.size() + next + std::string(" и ").size());
             subject.resize(next);
         }
-        if (subject == "сам" || subject == "его" || subject == "её") return {};
+        if (subject == "сам" || subject == "его" || subject == "её" || subject == "ее") return {nullptr, rest, true};
         return {{{"name", subject}}, rest};
     }
     return {};

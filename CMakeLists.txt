@@ -25,6 +25,7 @@ add_library(assistant_core STATIC
     src/llm/LlmEngine.cpp
     src/agent/ToolRegistry.cpp
     src/agent/AgentLoop.cpp
+    src/agent/IntentRouter.cpp
     src/tools/AppCatalog.cpp
     src/window/WindowManager.cpp
     src/window/Calculator.cpp

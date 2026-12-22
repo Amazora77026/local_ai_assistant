@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 #include "llm/LlmEngine.h"
-#include "agent/ToolRegistry.h"
+#include "agent/IntentRouter.h"
 
 struct AgentConfig {
 	//макс шагов агента защита от циклов
@@ -15,7 +15,7 @@ struct AgentConfig {
 class AgentLoop {
 public:
 	//конструктор
-	AgentLoop(LlmEngine& llm, ToolRegistry& tools, AgentConfig cfg);
+	AgentLoop(LlmEngine& llm, ToolRegistry& tools, IntentRouter& router, AgentConfig cfg);
 	//деструктор
 	~AgentLoop() = default;
 	//удаление копирования
@@ -31,6 +31,7 @@ private:
 	LlmEngine& llm_;
 	//ссылка на реестр
 	ToolRegistry& tools_;
+    IntentRouter& router_;
 	//копия cfg
 	AgentConfig cfg_;
 	//флаг отмены

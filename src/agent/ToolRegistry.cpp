@@ -20,7 +20,8 @@ void ToolRegistry::load_registered() {
 
 std::string ToolRegistry::routing_grammar() const {
     std::string rule = "root ::= \"CHAT\"";
-    for (const auto& name : names()) rule += " | " + Grammar::literal(name);
+    for (const auto& [name, tool] : tools_)
+        if (tool->routable()) rule += " | " + Grammar::literal(name);
     return rule + "\n";
 }
 

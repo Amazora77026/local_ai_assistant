@@ -34,7 +34,8 @@ int main(int argc, char** argv) try {
     ToolRegistry tools;
     tools.load_registered();
     LlmEngine engine(cfg);
-    AgentLoop loop(engine, tools, agent);
+    IntentRouter router(engine, tools);
+    AgentLoop loop(engine, tools, router, agent);
     std::cout << (agent.dry_run ? "[dry-run] Действия моделируются." : "/apps — список программ. Прямой запуск по точному имени без подтверждения.") << std::endl;
     std::string input;
     while (std::cout << "> " << std::flush && readLineUtf8(input)) {
@@ -56,6 +57,11 @@ int main(int argc, char** argv) try {
         if (input == "/reset") { loop.reset(); continue; }
         if (input.empty()) continue;
         try {
+            if (input == "/route" || input.starts_with("/route ")) {
+                if (input.size() <= 7) std::cout << "Использование: /route запрос\n";
+                else std::cout << router.route(input.substr(7)).describe() << std::endl;
+                continue;
+            }
             std::cout << loop.run(input, system.str()) << std::endl;
         } catch (const std::exception& e) {
             std::cerr << e.what() << std::endl;

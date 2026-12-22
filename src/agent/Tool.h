@@ -16,11 +16,13 @@ struct ToolContext {
 struct DirectCall {
     nlohmann::json args;
     std::string remaining;
+    bool needs_history = false;
 };
 
 class Tool {
 public:
-	// Optional fast path. A null args value means no match.
+    virtual bool routable() const { return true; }
+    // A match can provide literal arguments or request context-based extraction.
     virtual DirectCall match(const std::string&, const std::string&, bool) const { return {}; }
     virtual ToolResult execute(const nlohmann::json& args, const ToolContext& ctx) {
         if (ctx.dry_run) return {true, name() + " " + args.dump()};
