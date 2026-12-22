@@ -1,3 +1,5 @@
+#include <chrono>
+#include <memory>
 #include "tools/AppCatalog.h"
 #include "window/WindowManager.h"
 #include "ConsoleInput.h"
@@ -10,12 +12,15 @@
 int main(int argc, char** argv) try {
     SetConsoleOutputCP(CP_UTF8);
     AgentConfig agent;
-    bool cpu = false;
+    bool cpu = false, timing = false;
+    std::string routing;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--dry-run") agent.dry_run = true;
         else if (arg == "--cpu") cpu = true;
-        else throw std::runtime_error("Usage: ai_assistant [--dry-run] [--cpu]");
+        else if (arg == "--route-timing") timing = true;
+        else if (arg == "--router" && i + 1 < argc) routing = argv[++i];
+        else throw std::runtime_error("Usage: ai_assistant [--dry-run] [--cpu] [--router main|small] [--route-timing]");
     }
     std::ifstream file("config/config.json");
     auto config = nlohmann::json::parse(file);
@@ -33,8 +38,22 @@ int main(int argc, char** argv) try {
 
     ToolRegistry tools;
     tools.load_registered();
+    if (routing.empty()) routing = config.value("router", "main");
+    if (routing != "main" && routing != "small")
+        throw std::runtime_error("Expected --router main or small");
     LlmEngine engine(cfg);
-    IntentRouter router(engine, tools);
+    std::unique_ptr<LlmEngine> small;
+    if (routing == "small") {
+        LlmConfig local;
+        local.model_path = config.at("router_model_path").get<std::string>();
+        local.n_gpu_layers = 0;
+        local.n_ctx = 2048;
+        local.n_threads = config.value("router_threads", 6);
+        local.max_tokens = 32;
+        small = std::make_unique<LlmEngine>(local);
+    }
+    std::cout << "[router] " << routing << (small || !cfg.n_gpu_layers ? " CPU" : " GPU") << std::endl;
+    IntentRouter router(small ? *small : engine, tools);
     AgentLoop loop(engine, tools, router, agent);
     std::cout << (agent.dry_run ? "[dry-run] Действия моделируются." : "/apps — список программ. Прямой запуск по точному имени без подтверждения.") << std::endl;
     std::string input;
@@ -59,7 +78,14 @@ int main(int argc, char** argv) try {
         try {
             if (input == "/route" || input.starts_with("/route ")) {
                 if (input.size() <= 7) std::cout << "Использование: /route запрос\n";
-                else std::cout << router.route(input.substr(7)).describe() << std::endl;
+                else {
+                    const auto start = std::chrono::steady_clock::now();
+                    const auto intent = router.route(input.substr(7));
+                    const auto elapsed = std::chrono::steady_clock::now() - start;
+                    std::cout << intent.describe();
+                    if (timing) std::cout << " " << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count() << "us";
+                    std::cout << std::endl;
+                }
                 continue;
             }
             std::cout << loop.run(input, system.str()) << std::endl;

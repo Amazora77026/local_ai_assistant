@@ -9,8 +9,6 @@
 
 struct LlmEngine::Impl {
 	LlmConfig cfg;
-	//флаг инициализации бекэнда, деструктор должен знать нужен ли llama_backend_free()
-	bool backend_ready = false;
 	llama_model* model = nullptr;
 	llama_context* ctx = nullptr;
 	const llama_vocab* vocab = nullptr;
@@ -31,8 +29,12 @@ LlmEngine::LlmEngine(const LlmConfig& cfg) {
 			std::fprintf(stderr, "%s", text);
 		}
 		}, nullptr);
-	llama_backend_init();
-	impl_->backend_ready = true;
+    // Both engines share llama.cpp's process-wide backend.
+    struct Backend {
+        Backend() { llama_backend_init(); }
+        ~Backend() { llama_backend_free(); }
+    };
+    static Backend backend;
 	FILE* model = std::fopen(cfg.model_path.c_str(), "rb");
 	if (model == nullptr) {
 		throw std::runtime_error("model file not found: " + cfg.model_path);
@@ -58,6 +60,7 @@ LlmEngine::LlmEngine(const LlmConfig& cfg) {
 	cparams.n_batch = cfg.n_batch;
 	if (cfg.n_threads > 0) {
 		cparams.n_threads = cfg.n_threads;
+        cparams.n_threads_batch = cfg.n_threads;
 	}
 	impl_->ctx = llama_init_from_model(impl_->model, cparams);
 	if (impl_->ctx == nullptr) {
@@ -78,9 +81,7 @@ LlmEngine::~LlmEngine() {
 			llama_model_free(impl_->model);
 		}
 	}
-	if (impl_ && impl_->backend_ready) {
-		llama_backend_free();
-	}
+
 }
 
 std::string LlmEngine::chat(const std::vector<Message>& messages) {
