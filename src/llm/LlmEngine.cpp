@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "llm/LlmEngine.h"
 #include "llama.h"
 #include <cstdio>
@@ -103,10 +104,18 @@ std::string LlmEngine::chat(const std::vector<Message>& messages) {
 		}
 	}
 	tokens.resize(n_tok);
-	llama_batch batch = llama_batch_get_one(tokens.data(), (int32_t)tokens.size());
-	if (llama_decode(impl_->ctx, batch) != 0) {
-		throw std::runtime_error("llama_decode(prompt) failed");
-	}
+	// The caller supplies the entire history on every step.
+    auto* ctx = impl_->ctx;
+    llama_memory_clear(llama_get_memory(ctx), true);
+    if (tokens.size() + impl_->cfg.max_tokens > llama_n_ctx(ctx))
+        throw std::runtime_error("Prompt exceeds context budget");
+    for (size_t pos = 0; pos < tokens.size();) {
+        auto count = std::min<size_t>(llama_n_batch(ctx), tokens.size() - pos);
+        auto batch = llama_batch_get_one(tokens.data() + pos, static_cast<int32_t>(count));
+        if (llama_decode(ctx, batch) != 0)
+            throw std::runtime_error("llama_decode(prompt) failed");
+        pos += count;
+    }
 	llama_sampler* smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
 	llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
 	llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9f, 1));
@@ -188,17 +197,21 @@ std::string LlmEngine::chat_grammar(const std::vector<Message>& messages,
 	tokens.resize(n_tok);
 
 	// --- 3. decode промпта ---
-	llama_batch batch = llama_batch_get_one(tokens.data(), (int32_t)tokens.size());
-	if (llama_decode(impl_->ctx, batch) != 0) {
-		throw std::runtime_error("llama_decode(prompt) failed");
-	}
+	// The caller supplies the entire history on every step.
+    auto* ctx = impl_->ctx;
+    llama_memory_clear(llama_get_memory(ctx), true);
+    if (tokens.size() + impl_->cfg.max_tokens > llama_n_ctx(ctx))
+        throw std::runtime_error("Prompt exceeds context budget");
+    for (size_t pos = 0; pos < tokens.size();) {
+        auto count = std::min<size_t>(llama_n_batch(ctx), tokens.size() - pos);
+        auto batch = llama_batch_get_one(tokens.data() + pos, static_cast<int32_t>(count));
+        if (llama_decode(ctx, batch) != 0)
+            throw std::runtime_error("llama_decode(prompt) failed");
+        pos += count;
+    }
 
 	// --- 4. цепочка сэмплеров: top_k -> top_p -> temp -> GRAMMAR -> dist ---
 	llama_sampler* smpl = llama_sampler_chain_init(llama_sampler_chain_default_params());
-	llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
-	llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.9f, 1));
-	llama_sampler_chain_add(smpl, llama_sampler_init_temp(impl_->cfg.temperature));
-
 	llama_sampler* grammar = llama_sampler_init_grammar(impl_->vocab, gbnf.c_str(), "root");
 	if (!grammar) {
 		llama_sampler_free(smpl);
@@ -206,8 +219,7 @@ std::string LlmEngine::chat_grammar(const std::vector<Message>& messages,
 	}
 	llama_sampler_chain_add(smpl, grammar);
 
-	llama_sampler_chain_add(smpl, llama_sampler_init_dist(
-		impl_->cfg.seed >= 0 ? impl_->cfg.seed : LLAMA_DEFAULT_SEED));
+	llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
 
 	// --- 5. цикл генерации (как в chat) ---
 	std::string result;

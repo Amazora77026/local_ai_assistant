@@ -1,115 +1,52 @@
-#include <cstdio>
-#include <exception>
-#include <fstream>
-#include <string>
-#include <vector>
-#include <sqlite3.h>
+#include "ConsoleInput.h"
 #include <windows.h>
-#include <nlohmann/json.hpp>
-#include "llm/LlmEngine.h"
-#include "agent/ToolRegistry.h"
+#include <fstream>
+#include <iostream>
+#include <sstream>
 #include "agent/AgentLoop.h"
-#include "agent/grammar.h"
 #include "tools/OpenAppTool.h"
 #include "tools/TypeTextTool.h"
 #include "tools/FinishTool.h"
 
-int main() {
+int main(int argc, char** argv) try {
     SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
-    std::printf("========================================\n");
-    std::printf("  AI Assistant - skeleton check\n");
-    std::printf("========================================\n");
+    AgentConfig agent;
+    agent.dry_run = argc == 2 && std::string(argv[1]) == "--dry-run";
+    if (argc > 1 && !agent.dry_run) throw std::runtime_error("Usage: ai_assistant [--dry-run]");
+    std::ifstream file("config/config.json");
+    auto config = nlohmann::json::parse(file);
+    LlmConfig cfg;
+    config.at("model_path").get_to(cfg.model_path);
+    cfg.n_ctx = config.value("n_ctx", cfg.n_ctx);
+    cfg.n_gpu_layers = config.value("n_gpu_layers", cfg.n_gpu_layers);
+    cfg.temperature = config.value("temperature", cfg.temperature);
+    cfg.max_tokens = config.value("max_tokens", cfg.max_tokens);
+    agent.max_steps = config.value("max_steps", agent.max_steps);
+    std::ifstream prompt("config/prompt.txt");
+    std::ostringstream system;
+    system << prompt.rdbuf();
+    if (system.str().empty()) throw std::runtime_error("Missing or empty config/prompt.txt");
 
-    std::printf("[check] sqlite3: %s\n", sqlite3_libversion());
-
-    // --- 1. Читаем config.json ПЕРВЫМ ---
-    std::string model_path = "models/Qwen2.5-7B-Instruct-Q4_K_M.gguf";
-
-    try {
-        std::ifstream f("config/config.json");
-        if (f) {
-            nlohmann::json j = nlohmann::json::parse(f);
-            model_path = j.value("model_path", model_path);
-            std::printf("[check] config.json: model=%s\n", model_path.c_str());
-        }
-        else {
-            std::printf("[warn] config/config.json not found, using default\n");
+    ToolRegistry tools;
+    tools.register_tool(std::make_unique<OpenAppTool>());
+    tools.register_tool(std::make_unique<TypeTextTool>());
+    tools.register_tool(std::make_unique<FinishTool>());
+    LlmEngine engine(cfg);
+    AgentLoop loop(engine, tools, agent);
+    std::cout << (agent.dry_run ? "[dry-run] Действия моделируются." : "Подтверждение действий: y") << std::endl;
+    std::string input;
+    while (std::cout << "> " << std::flush && readLineUtf8(input)) {
+        if (input == "/exit") break;
+        if (input == "/reset") { loop.reset(); continue; }
+        if (input.empty()) continue;
+        try {
+            std::cout << loop.run(input, system.str()) << std::endl;
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << std::endl;
         }
     }
-    catch (const std::exception& e) {
-        std::printf("[warn] config.json: %s\n", e.what());
-    }
-
-    LlmConfig lcfg;
-    lcfg.model_path = model_path;
-
-    // --- 2. Всё, что может бросить ---
-    try {
-        LlmEngine engine(lcfg);
-        std::printf("[check] LlmEngine: backend initialized (model=%s)\n",
-            lcfg.model_path.c_str());
-
-        ToolRegistry tools;
-        std::printf("[check] ToolRegistry: %zu tools\n", tools.names().size());
-
-        AgentConfig acfg;
-        AgentLoop loop(engine, tools, acfg);
-        std::printf("[check] AgentLoop: constructed, stop requested\n");
-
-        // --- TEMP: тест 1 — обычный chat ---
-        {
-            std::vector<Message> msgs = {
-                { "system", "You are a helpful assistant. Reply in 3 words." },
-                { "user", "Say hello." }
-            };
-            std::string resp = engine.chat(msgs);
-            std::printf("\n[test1] chat() response: '%s'\n\n", resp.c_str());
-        }
-
-        // --- TEMP: тест 2 — chat_grammar() с GBNF tool-call ---
-        {
-            std::vector<Message> msgs = {
-                { "system",
-                 "You are a computer-control assistant. "
-                 "Reply with a single JSON tool-call, no explanations." },
-                { "user",
-                 "Call the tool 'finish' with args {\"text\": \"привет\"}." }
-            };
-
-            std::string resp = engine.chat_grammar(msgs, TOOL_CALL_GRAMMAR);
-            std::printf("\n[test2] chat_grammar() raw: '%s'\n", resp.c_str());
-
-            // Проверяем, что грамматика сработала — ответ должен быть валидным JSON
-            try {
-                nlohmann::json j = nlohmann::json::parse(resp);
-                std::string tool = j.value("tool", std::string("?"));
-                std::printf("[test2] JSON valid! tool='%s'\n", tool.c_str());
-            }
-            catch (const std::exception& e) {
-                std::printf("[test2] JSON parse failed: %s\n", e.what());
-            }
-            std::printf("\n");
-        }
-        OpenAppTool open_tool;
-        auto r = open_tool.invoke(nlohmann::json{{"name", "notepad"}});
-        std::printf("open_app: ok=%d '%s'\n", (int)r.ok, r.output.c_str());
-        Sleep(1000);
-
-        TypeTextTool type_tool;
-        auto r1 = type_tool.invoke(nlohmann::json{ { "text", "привет, это type_text!" } });
-        std::printf("[test4] type_text: ok=%d '%s'\n", (int)r1.ok, r1.output.c_str());
-
-        FinishTool finish_tool;
-        auto r2 = finish_tool.invoke(nlohmann::json{ { "text", "готово" } });
-        std::printf("[test5] finish: ok=%d '%s'\n", (int)r2.ok, r2.output.c_str());
-    }
-    catch (const std::exception& e) {
-        std::printf("\n[error] %s\n", e.what());
-        return 1;
-    }
-    
-
-    std::printf("\nAI Assistant skeleton OK\n");
     return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << std::endl;
+    return 1;
 }

@@ -25,6 +25,7 @@ public:
 	std::string run(const std::string& user_input, const std::string& system_prompt, const std::string& screen_context = "");
 	//попросить остановиться может вызываться ctrl+c или из gui в будущем
 	void request_stop();
+    void reset() { dialogue_.clear(); }
 private:
 	//ссылка на движок
 	LlmEngine& llm_;
@@ -35,5 +36,5 @@ private:
 	//флаг отмены
 	std::atomic<bool> stop_{ false };
 	//история сообщений
-	std::vector<Message> history_;
+	std::vector<Message> dialogue_;
 };
