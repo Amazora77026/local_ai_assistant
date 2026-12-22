@@ -7,9 +7,26 @@ struct ToolResult {
 	std::string output;
 };
 
+struct ToolContext {
+    bool dry_run;
+    bool direct;
+    std::string request;
+};
+
+struct DirectCall {
+    nlohmann::json args;
+    std::string remaining;
+};
+
 class Tool {
 public:
-	virtual ~Tool() = default;
+	// Optional fast path. A null args value means no match.
+    virtual DirectCall match(const std::string&, const std::string&, bool) const { return {}; }
+    virtual ToolResult execute(const nlohmann::json& args, const ToolContext& ctx) {
+        if (ctx.dry_run) return {true, name() + " " + args.dump()};
+        return invoke(args);
+    }
+    virtual ~Tool() = default;
     //Имя тулза
 	virtual std::string name() const = 0;
 	//Описание тулза

@@ -4,6 +4,8 @@
 
 class OpenAppTool : public Tool{
 public:
+    DirectCall match(const std::string& input, const std::string& normalized, bool followUp) const override;
+    ToolResult execute(const nlohmann::json& args, const ToolContext& ctx) override;
 	//ret имя тулза
 	std::string name() const override;
 	//ret опизание тулза

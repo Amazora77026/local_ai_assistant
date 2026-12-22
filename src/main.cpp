@@ -1,3 +1,4 @@
+#include "tools/AppCatalog.h"
 #include "window/WindowManager.h"
 #include "ConsoleInput.h"
 #include <windows.h>
@@ -5,9 +6,6 @@
 #include <iostream>
 #include <sstream>
 #include "agent/AgentLoop.h"
-#include "tools/OpenAppTool.h"
-#include "tools/TypeTextTool.h"
-#include "tools/FinishTool.h"
 
 int main(int argc, char** argv) try {
     SetConsoleOutputCP(CP_UTF8);
@@ -34,9 +32,7 @@ int main(int argc, char** argv) try {
     if (system.str().empty()) throw std::runtime_error("Missing or empty config/prompt.txt");
 
     ToolRegistry tools;
-    tools.register_tool(std::make_unique<OpenAppTool>());
-    tools.register_tool(std::make_unique<TypeTextTool>());
-    tools.register_tool(std::make_unique<FinishTool>());
+    tools.load_registered();
     LlmEngine engine(cfg);
     AgentLoop loop(engine, tools, agent);
     std::cout << (agent.dry_run ? "[dry-run] Действия моделируются." : "/apps — список программ. Прямой запуск по точному имени без подтверждения.") << std::endl;
@@ -51,6 +47,12 @@ int main(int argc, char** argv) try {
                           << (w.edit ? " [доступен ввод]" : "") << '\n';
             continue;
         }
+        if (input == "/apps" || input.starts_with("/apps ")) {
+            std::cout << AppCatalog::list(input.size() > 5 ? input.substr(6) : "") << std::endl;
+            continue;
+        }
+        if (input == "/type") { std::cout << "Использование: /type текст\n"; continue; }
+        if (input == "/tools") { std::cout << tools.describe_all(); continue; }
         if (input == "/reset") { loop.reset(); continue; }
         if (input.empty()) continue;
         try {

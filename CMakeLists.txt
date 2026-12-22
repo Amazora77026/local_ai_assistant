@@ -25,12 +25,9 @@ add_library(assistant_core STATIC
     src/llm/LlmEngine.cpp
     src/agent/ToolRegistry.cpp
     src/agent/AgentLoop.cpp
-    src/tools/OpenAppTool.cpp
     src/tools/AppCatalog.cpp
     src/window/WindowManager.cpp
     src/window/Calculator.cpp
-    src/tools/TypeTextTool.cpp
-    src/tools/FinishTool.cpp
 )
 target_include_directories(assistant_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -42,7 +39,9 @@ target_link_libraries(assistant_core PUBLIC
 )
 
 # --- Точка входа ---
-add_executable(ai_assistant src/main.cpp)
+# Link registrars directly so the static library linker cannot discard them.
+file(GLOB TOOL_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/tools/*Tool.cpp")
+add_executable(ai_assistant src/main.cpp ${TOOL_SOURCES})
 target_link_libraries(ai_assistant PRIVATE assistant_core)
 
 # --- WinAPI-библиотеки (после add_executable!) ---

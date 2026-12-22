@@ -1,3 +1,4 @@
+#include "agent/ToolRegistry.h"
 #include "tools/FinishTool.h"
 
 std::string FinishTool::name() const{
@@ -19,3 +20,5 @@ ToolResult FinishTool::invoke(const nlohmann::json& args) {
     std::string text = args["text"].get<std::string>();
     return { true, text };
 }
+
+REGISTER_TOOL(FinishTool)

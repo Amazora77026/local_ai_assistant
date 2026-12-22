@@ -1,3 +1,4 @@
+#include "agent/ToolRegistry.h"
 #include "window/Calculator.h"
 #include "tools/TypeTextTool.h"
 #include "ConsoleInput.h"
@@ -32,9 +33,9 @@ ToolResult appendText(const Target& target, const std::wstring& text) {
 }
 
 std::string TypeTextTool::name() const { return "type_text"; }
-std::string TypeTextTool::description() const { return "Append text to a user-selected Windows editor."; }
+std::string TypeTextTool::description() const { return "Ввести дословный текст в окно или цифры в калькулятор."; }
 std::string TypeTextTool::args_schema() const {
-    return R"({"type":"object","properties":{"text":{"type":"string"}},"required":["text"]})";
+    return R"({"type":"object","properties":{"text":{"type":"string"},"target":{"type":"string","enum":["calc"]}},"required":["text"]})";
 }
 
 ToolResult TypeTextTool::invoke(const nlohmann::json& args) {
@@ -72,3 +73,48 @@ ToolResult TypeTextTool::invoke(const nlohmann::json& args) {
         return appendText(target, wide);
     }
 }
+
+DirectCall TypeTextTool::match(const std::string& input, const std::string& normalized, bool followUp) const {
+    if (input.starts_with("/type ")) return {{{"text",input.substr(6)}}, {}};
+    for (std::string verb : {"напиши ", "введи ", "напечатай ", "набери "}) {
+        if (!normalized.starts_with(verb)) continue;
+        auto body = normalized.substr(verb.size());
+        std::string target = "в калькулятор";
+        if (body.starts_with(target + " ")) body.erase(0, target.size()+1);
+        else if (body.ends_with(" " + target)) body.resize(body.size()-target.size()-1);
+        else {
+            auto text = input.substr(verb.size());
+            for (std::string marker : {"в блокнот ", "в блокноте "}) {
+                if (!body.starts_with(marker)) continue;
+                auto literal = text.substr(marker.size());
+                if (literal.size() >= 2 && literal.front() == '"' && literal.back() == '"')
+                    literal = literal.substr(1,literal.size()-2);
+                return {{{"text",literal}}, {}};
+            }
+            for (std::string marker : {"в выбранное окно ", "в выбранном окне ", "в активном окне ", "в активное окно "}) {
+                if (body.starts_with(marker)) return {{{"text",text.substr(marker.size())}}, {}};
+            }
+            if ((followUp || verb != "напиши ") && !body.starts_with("в ")) {
+                if (text.size() >= 2 && text.front() == '"' && text.back() == '"')
+                    text = text.substr(1, text.size()-2);
+                return {{{"text",text}}, {}};
+            }
+            return {};
+        }
+        if (body.size() >= 2 && body.front() == '"' && body.back() == '"') body = body.substr(1,body.size()-2);
+        return {{{"target","calc"},{"text",body}}, {}};
+    }
+
+    return {};
+}
+
+ToolResult TypeTextTool::execute(const nlohmann::json& args, const ToolContext& ctx) {
+    auto text = args.at("text").get<std::string>();
+    if (text.empty() || ctx.request.find(text) == std::string::npos)
+        return {false, "Ввод отменён: укажите точный текст в кавычках."};
+    if (args.contains("target") && (text.size() > 16 || text.find_first_not_of("0123456789") != std::string::npos))
+        return {false, "Для калькулятора укажите от 1 до 16 цифр."};
+    return Tool::execute(args, ctx);
+}
+
+REGISTER_TOOL(TypeTextTool)
