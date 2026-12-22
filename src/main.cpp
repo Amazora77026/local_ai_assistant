@@ -1,3 +1,4 @@
+#include "voice/VoiceInput.h"
 #include <chrono>
 #include <memory>
 #include "tools/AppCatalog.h"
@@ -56,6 +57,9 @@ int main(int argc, char** argv) try {
     IntentRouter router(small ? *small : engine, tools);
     AgentLoop loop(engine, tools, router, agent);
     std::cout << (agent.dry_run ? "[dry-run] Действия моделируются." : "/apps — список программ. Прямой запуск по точному имени без подтверждения.") << std::endl;
+    VoiceInput voice{config.value("whisper_cli", ""), config.value("whisper_model", ""),
+                     config.value("voice_seconds", 6), cpu || config.value("whisper_cpu", false)};
+    std::cout << "/voice — голосовая команда, /tools — инструменты, /exit — выход.\n";
     std::string input;
     while (std::cout << "> " << std::flush && readLineUtf8(input)) {
         if (input == "/exit" || input == "\\exit") break;
@@ -87,6 +91,18 @@ int main(int argc, char** argv) try {
                     std::cout << std::endl;
                 }
                 continue;
+            }
+            if (input == "/voice" || input.starts_with("/voice ")) {
+                auto path = input.size() > 7 ? input.substr(7) : "";
+                if (path.size() >= 2 && path.front() == '"' && path.back() == '"')
+                    path = path.substr(1, path.size()-2);
+                input = voice.transcribe(path);
+                std::cout << "Распознано: " << input << std::endl;
+                if (!agent.dry_run) {
+                    std::cout << "Отправить ассистенту? [y/N] " << std::flush;
+                    std::string answer;
+                    if (!readLineUtf8(answer) || answer != "y") continue;
+                }
             }
             std::cout << loop.run(input, system.str()) << std::endl;
         } catch (const std::exception& e) {

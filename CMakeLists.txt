@@ -29,6 +29,7 @@ add_library(assistant_core STATIC
     src/tools/AppCatalog.cpp
     src/window/WindowManager.cpp
     src/window/Calculator.cpp
+    src/voice/VoiceInput.cpp
 )
 target_include_directories(assistant_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -47,7 +48,7 @@ target_link_libraries(ai_assistant PRIVATE assistant_core)
 
 # --- WinAPI-библиотеки (после add_executable!) ---
 if(WIN32)
-    target_link_libraries(ai_assistant PRIVATE shell32 user32 shlwapi advapi32 uuid ole32 oleaut32)
+    target_link_libraries(ai_assistant PRIVATE winmm shell32 user32 shlwapi advapi32 uuid ole32 oleaut32)
 endif()
 
 # --- Копируем config/ рядом с exe ---
