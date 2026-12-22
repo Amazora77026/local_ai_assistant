@@ -43,12 +43,18 @@ LlmEngine::LlmEngine(const LlmConfig& cfg) {
 	}
 	llama_model_params mparams = llama_model_default_params();
 	mparams.n_gpu_layers = cfg.n_gpu_layers;
+    ggml_backend_dev_t no_devices[] = {nullptr};
+    if (cfg.n_gpu_layers == 0) mparams.devices = no_devices;
 	impl_->model = llama_model_load_from_file(cfg.model_path.c_str(), mparams);
 	if (impl_->model == nullptr) {
 		throw std::runtime_error("failed to load model: " + cfg.model_path);
 	}
 	llama_context_params cparams = llama_context_default_params();
 	cparams.n_ctx = cfg.n_ctx;
+    if (cfg.n_gpu_layers == 0) {
+        cparams.offload_kqv = false;
+        cparams.op_offload = false;
+    }
 	cparams.n_batch = cfg.n_batch;
 	if (cfg.n_threads > 0) {
 		cparams.n_threads = cfg.n_threads;
