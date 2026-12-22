@@ -51,7 +51,7 @@ struct Recording {
     }
 };
 
-void record(HANDLE file, int seconds) {
+void record(HANDLE file, int seconds, HANDLE stop, const std::function<void(bool)>& status) {
     if (seconds < 1 || seconds > 30) throw std::runtime_error("voice_seconds должен быть от 1 до 30.");
     constexpr DWORD rate = 16000;
     WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, rate, rate*2, 2, 16, 0};
@@ -68,11 +68,17 @@ void record(HANDLE file, int seconds) {
         waveInAddBuffer(mic.device, &buffer, sizeof(buffer)))
         throw std::runtime_error("Ошибка подготовки записи.");
     ResetEvent(ready.value);
-    std::cout << "Говорите (" << seconds << " с)..." << std::endl;
-    if (waveInStart(mic.device) || WaitForSingleObject(ready.value, (seconds+2)*1000) != WAIT_OBJECT_0 ||
-        !(buffer.dwFlags & WHDR_DONE) || buffer.dwBytesRecorded != buffer.dwBufferLength)
+    if (waveInStart(mic.device)) throw std::runtime_error("Не удалось начать запись.");
+    if (status) status(true);
+    else std::cout << "Говорите (" << seconds << " с)..." << std::endl;
+    HANDLE events[] = {ready.value, stop};
+    auto signal = WaitForMultipleObjects(stop ? 2 : 1, events, FALSE, (seconds+2)*1000);
+    if (waveInStop(mic.device) || waveInReset(mic.device) ||
+        signal > WAIT_OBJECT_0 + 1 || !(buffer.dwFlags & WHDR_DONE))
         throw std::runtime_error("Запись не завершена.");
-    waveInStop(mic.device);
+    if (status) status(false);
+    if (buffer.dwBytesRecorded < rate / 2) throw std::runtime_error("Слишком короткая запись.");
+    pcm.resize(buffer.dwBytesRecorded / 2);
     size_t loud = 0;
     for (int sample : pcm) if (sample > 180 || sample < -180) ++loud;
     if (loud < 160) throw std::runtime_error("Слишком тихо. Повторите команду.");
@@ -92,7 +98,7 @@ struct AudioFile {
     fs::path path;
     bool captured = false;
 
-    void prepare(const std::string& filename, int seconds) {
+    void prepare(const std::string& filename, int seconds, HANDLE stop, const std::function<void(bool)>& status) {
         if (!filename.empty()) {
             path = fs::absolute(utf8Path(filename));
             if (!fs::is_regular_file(path) || _wcsicmp(path.extension().c_str(), L".wav") ||
@@ -111,7 +117,7 @@ struct AudioFile {
         path = wav;
         Handle file(CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, TRUNCATE_EXISTING,
                                 FILE_ATTRIBUTE_TEMPORARY, nullptr));
-        record(file.value, seconds);
+        record(file.value, seconds, stop, status);
     }
     ~AudioFile() {
         if (captured) {
@@ -123,18 +129,18 @@ struct AudioFile {
 };
 }
 
-std::string VoiceInput::transcribe(const std::string& filename) const {
+std::string VoiceInput::transcribe(const std::string& filename, HANDLE stop, std::function<void(bool)> status) const {
     auto exe = fs::absolute(utf8Path(executable));
     auto weights = fs::absolute(utf8Path(model));
     if (!fs::is_regular_file(exe) || !fs::is_regular_file(weights))
         throw std::runtime_error("Проверьте whisper_cli и whisper_model в config.json.");
     AudioFile audio;
-    audio.prepare(filename, seconds);
+    audio.prepare(filename, stop ? 30 : seconds, stop, status);
     Handle empty(CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inheritable, OPEN_EXISTING, 0, nullptr));
     auto output = temporary();
     auto errors = temporary();
     std::wstring command = L"\"" + exe.wstring() + L"\" -m \"" + weights.wstring() +
-        L"\" -l ru -np -nt -f \"" + audio.path.wstring() + L"\"" + (cpu ? L" -ng" : L"");
+        L"\" -l ru -np -nt -t 8 -bs 1 -bo 1 -nf -f \"" + audio.path.wstring() + L"\"" + (cpu ? L" -ng" : L"");
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     startup.dwFlags = STARTF_USESTDHANDLES;

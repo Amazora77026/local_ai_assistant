@@ -1,10 +1,14 @@
 #pragma once
 #include <windows.h>
 #include <iostream>
+#include <functional>
+
+inline thread_local std::function<bool(std::string&)> interactiveInput;
 #include <string>
 
 // ReadConsoleA under CP_UTF8 can replace non-ASCII input with NUL on Windows 10.
 inline bool readLineUtf8(std::string& line) {
+    if (interactiveInput) return interactiveInput(line);
     HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     DWORD mode;
     if (GetConsoleMode(input, &mode)) {

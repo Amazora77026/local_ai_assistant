@@ -22,6 +22,7 @@ include(cmake/Dependencies.cmake)
 
 # --- Ядро ассистента ---
 add_library(assistant_core STATIC
+    src/Session.cpp
     src/llm/LlmEngine.cpp
     src/agent/ToolRegistry.cpp
     src/agent/AgentLoop.cpp
@@ -44,11 +45,14 @@ target_link_libraries(assistant_core PUBLIC
 # Link registrars directly so the static library linker cannot discard them.
 file(GLOB TOOL_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/tools/*Tool.cpp")
 add_executable(ai_assistant src/main.cpp ${TOOL_SOURCES})
+add_executable(assistant_gui WIN32 src/ui/Desktop.cpp ${TOOL_SOURCES})
+target_compile_definitions(assistant_gui PRIVATE UNICODE _UNICODE)
+target_link_libraries(assistant_gui PRIVATE assistant_core comctl32 gdi32)
 target_link_libraries(ai_assistant PRIVATE assistant_core)
 
 # --- WinAPI-библиотеки (после add_executable!) ---
 if(WIN32)
-    target_link_libraries(ai_assistant PRIVATE winmm shell32 user32 shlwapi advapi32 uuid ole32 oleaut32)
+    target_link_libraries(assistant_core PUBLIC winmm shell32 user32 shlwapi advapi32 uuid ole32 oleaut32)
 endif()
 
 # --- Копируем config/ рядом с exe ---

@@ -1,14 +1,9 @@
-#include "voice/VoiceInput.h"
+#include "Session.h"
 #include <chrono>
-#include <memory>
 #include "tools/AppCatalog.h"
-#include "window/WindowManager.h"
 #include "ConsoleInput.h"
 #include <windows.h>
-#include <fstream>
 #include <iostream>
-#include <sstream>
-#include "agent/AgentLoop.h"
 
 int main(int argc, char** argv) try {
     SetConsoleOutputCP(CP_UTF8);
@@ -23,52 +18,19 @@ int main(int argc, char** argv) try {
         else if (arg == "--router" && i + 1 < argc) routing = argv[++i];
         else throw std::runtime_error("Usage: ai_assistant [--dry-run] [--cpu] [--router main|small] [--route-timing]");
     }
-    std::ifstream file("config/config.json");
-    auto config = nlohmann::json::parse(file);
-    LlmConfig cfg;
-    config.at("model_path").get_to(cfg.model_path);
-    cfg.n_ctx = config.value("n_ctx", cfg.n_ctx);
-    cfg.n_gpu_layers = cpu ? 0 : config.value("n_gpu_layers", cfg.n_gpu_layers);
-    cfg.temperature = config.value("temperature", cfg.temperature);
-    cfg.max_tokens = config.value("max_tokens", cfg.max_tokens);
-    agent.max_steps = config.value("max_steps", agent.max_steps);
-    std::ifstream prompt("config/prompt.txt");
-    std::ostringstream system;
-    system << prompt.rdbuf();
-    if (system.str().empty()) throw std::runtime_error("Missing or empty config/prompt.txt");
-
-    ToolRegistry tools;
-    tools.load_registered();
-    if (routing.empty()) routing = config.value("router", "main");
-    if (routing != "main" && routing != "small")
-        throw std::runtime_error("Expected --router main or small");
-    LlmEngine engine(cfg);
-    std::unique_ptr<LlmEngine> small;
-    if (routing == "small") {
-        LlmConfig local;
-        local.model_path = config.at("router_model_path").get<std::string>();
-        local.n_gpu_layers = 0;
-        local.n_ctx = 2048;
-        local.n_threads = config.value("router_threads", 6);
-        local.max_tokens = 32;
-        small = std::make_unique<LlmEngine>(local);
-    }
-    std::cout << "[router] " << routing << (small || !cfg.n_gpu_layers ? " CPU" : " GPU") << std::endl;
-    IntentRouter router(small ? *small : engine, tools);
-    AgentLoop loop(engine, tools, router, agent);
+    Session session(agent, cpu, routing);
+    auto& loop = *session.loop;
+    auto& router = *session.router;
+    auto& tools = session.tools;
+    auto& voice = session.voice;
+    std::cout << "[router] " << session.routeLabel << std::endl;
     std::cout << (agent.dry_run ? "[dry-run] Действия моделируются." : "/apps — список программ. Прямой запуск по точному имени без подтверждения.") << std::endl;
-    VoiceInput voice{config.value("whisper_cli", ""), config.value("whisper_model", ""),
-                     config.value("voice_seconds", 6), cpu || config.value("whisper_cpu", false)};
     std::cout << "/voice — голосовая команда, /tools — инструменты, /exit — выход.\n";
     std::string input;
     while (std::cout << "> " << std::flush && readLineUtf8(input)) {
         if (input == "/exit" || input == "\\exit") break;
         if (input == "/windows" || input.starts_with("/windows ")) {
-            auto windows = WindowManager::list(input.size() > 8 ? input.substr(9) : "");
-            if (windows.empty()) std::cout << "Окна не найдены.\n";
-            for (const auto& w : windows)
-                std::cout << WindowManager::label(w) << (w.minimized ? " [свёрнуто]" : "")
-                          << (w.edit ? " [доступен ввод]" : "") << '\n';
+            std::cout << session.windows(input.size() > 8 ? input.substr(9) : "") << std::endl;
             continue;
         }
         if (input == "/apps" || input.starts_with("/apps ")) {
@@ -104,7 +66,7 @@ int main(int argc, char** argv) try {
                     if (!readLineUtf8(answer) || answer != "y") continue;
                 }
             }
-            std::cout << loop.run(input, system.str()) << std::endl;
+            std::cout << loop.run(input, session.prompt) << std::endl;
         } catch (const std::exception& e) {
             std::cerr << e.what() << std::endl;
         }

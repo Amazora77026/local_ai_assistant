@@ -1,4 +1,5 @@
 # PowerShell 7, run from the project root. No microphone or speaker activity.
+param([switch]$Gui)
 $ErrorActionPreference = 'Stop'
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $voice = New-Object -ComObject SAPI.SpVoice
@@ -15,6 +16,10 @@ try {
         [void]$voice.Speak('Сколько свободной оперативной памяти?')
     } finally { $stream.Close() }
 
+    if ($Gui) {
+        & "$PSScriptRoot/desktop.ps1" -WavFile $wav
+        return
+    }
     $output = @("/voice $wav", '/exit') | .\build\bin\Release\ai_assistant.exe --dry-run
     if ($LASTEXITCODE -ne 0 -or !($output -match 'Распознано: Сколько свободной оперативной памяти') -or
         !($output -match '\[dry-run\] get_ram')) {
