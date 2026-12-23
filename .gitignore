@@ -41,3 +41,4 @@ __pycache__/
 # --- Локальные конфиги ---
 config/local.*
 .env
+models/*.pt

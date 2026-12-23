@@ -1,3 +1,4 @@
+#include "voice/Speech.h"
 #include <filesystem>
 #include "Session.h"
 #include "ConsoleInput.h"
@@ -15,7 +16,7 @@
 #include <iomanip>
 
 namespace {
-enum Control { Chat=101, Input, Send, Mic, Tools, Apps, Windows, Reset, Preview, Cancel, Route };
+enum Control { Chat=101, Input, Send, Mic, Tools, Apps, Windows, Reset, Preview, Cancel, Route, Speak, Silence };
 enum class State { Loading, Idle, Busy, Recording, Question, Failed };
 enum class Event { Ready, Recording, Processing, Transcript, Draft, Question, Answer, Notice, Error, Fatal, Done, Quit };
 constexpr UINT Update = WM_APP+1;
@@ -46,6 +47,8 @@ struct Desktop {
     std::wstring status = L"Загрузка модели…";
     ULONGLONG started{}, voiceEnd{};
     std::wstring voiceTime;
+    Speech speech;
+    bool speaking=true;
     bool dry = false, preview = false;
     HANDLE stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::atomic<bool> closing{false};
@@ -224,7 +227,11 @@ struct Desktop {
         case Event::Question:
             SetWindowTextW(edit,L"");
             append(L"УТОЧНЕНИЕ",text,teal); set(State::Question,L"Жду ответа"); break;
-        case Event::Answer: append(L"АССИСТЕНТ",text,teal); break;
+        case Event::Answer:
+            append(L"АССИСТЕНТ",text,teal);
+            if (speaking && !dry && !text.empty() && !speech.say(text))
+                append(L"ГОЛОС","Не удалось запустить Silero. Проверьте окружение build/tts-env.",rose);
+            break;
         case Event::Notice: append(L"СПРАВКА",text,muted); break;
         case Event::Fatal: set(State::Failed,L"Ошибка запуска"); [[fallthrough]];
         case Event::Error: append(L"ОШИБКА",text,rose); break;
@@ -237,6 +244,14 @@ struct Desktop {
 
     std::string draft;
     void action(int id) {
+        if (id==Silence) { speech.stop(); return; }
+        if (id==Speak) {
+            speaking=!speaking;
+            if (!speaking) speech.stop();
+            SetWindowTextW(item(Speak),speaking?L"Озвучка вкл.":L"Озвучка выкл.");
+            InvalidateRect(item(Speak),nullptr,TRUE);
+            return;
+        }
         if (id==Mic && state==State::Recording) {
             KillTimer(win,1);
             set(State::Busy,L"Завершаю запись…");
@@ -296,6 +311,7 @@ struct Desktop {
             }
         }
         set(State::Busy,input=="/voice"?L"Включаю микрофон…":L"Обрабатываю…");
+        speech.stop();
         submit(input);
     }
 
@@ -333,6 +349,9 @@ struct Desktop {
         child(Windows,L"BUTTON",L"Окна",BS_OWNERDRAW);
         child(Route,L"BUTTON",L"Проверить",BS_OWNERDRAW);
         child(Reset,L"BUTTON",L"+   Новый чат",BS_OWNERDRAW);
+        child(Speak,L"BUTTON",L"Озвучка вкл.",BS_OWNERDRAW);
+        child(Silence,L"BUTTON",L"Стоп",BS_OWNERDRAW);
+        SetTimer(win,2,500,nullptr);
         child(Preview,L"BUTTON",L"Автоотправка",BS_OWNERDRAW);
         child(Cancel,L"BUTTON",L"Отмена",BS_OWNERDRAW);
         set(State::Loading,L"Загрузка модели…");
@@ -344,6 +363,8 @@ struct Desktop {
         for (int i=0;i<3;i++) move(Tools+i,px(16),px(180+50*i),px(176),px(42));
         move(Route,px(16),px(330),px(176),px(42));
         move(Reset,px(16),px(76),px(176),px(44));
+        move(Speak,px(12),height-px(156),px(123),px(42));
+        move(Silence,px(140),height-px(156),px(57),px(42));
         move(Preview,px(12),height-px(108),px(185),px(42));
         move(Chat,px(250),px(92),width-px(288),height-px(216));
         move(Input,px(249),height-px(68),width-px(519),px(27));
@@ -401,7 +422,7 @@ struct Desktop {
         }
         label(dc,{px(60),0,px(218),px(73)},L"Ассистент",title,ink);
         label(dc,{px(25),px(137),px(200),px(177)},L"СПРАВКА",bold,muted);
-        label(dc,{px(25),h-px(149),px(205),h-px(110)},L"ГОЛОС",bold,muted);
+        label(dc,{px(25),h-px(194),px(205),h-px(158)},L"ГОЛОС",bold,muted);
         label(dc,{px(23),h-px(63),px(208),h-px(29)},L"Whisper  •  до 30 с",normal,muted);
         label(dc,{px(232),0,px(455),px(70)},dry?L"Чат  /  Симуляция":L"Чат",title,ink);
         auto line=status;
@@ -420,7 +441,7 @@ struct Desktop {
         if (!self) return DefWindowProcW(window,msg,w,l);
         switch(msg) {
         case WM_CREATE: self->create(); return 0;
-        case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize={self->px(735),self->px(565)}; return 0;
+        case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize={self->px(735),self->px(630)}; return 0;
         case WM_SIZE: if (w!=SIZE_MINIMIZED) self->layout(LOWORD(l),HIWORD(l)); return 0;
         case WM_PAINT: self->paint(); return 0;
         case WM_ERASEBKGND: return 1;
@@ -433,12 +454,17 @@ struct Desktop {
             if (HIWORD(w)==BN_CLICKED) self->action(LOWORD(w));
             return 0;
         case WM_TIMER: {
+            if (w==2) {
+                if (self->speech.failed()) self->append(L"ГОЛОС","Ошибка Silero. Проверьте модель и устройство вывода.",rose);
+                return 0;
+            }
             RECT area{0,0,30000,self->px(68)};
             InvalidateRect(window,&area,FALSE);
             return 0;
         }
         case Update: self->update(Event(w),*reinterpret_cast<const std::string*>(l)); return 0;
         case WM_CLOSE:
+            self->speech.stop();
             if (self->ended) DestroyWindow(window);
             else {
                 { std::lock_guard guard(self->lock); self->closing=true; }
