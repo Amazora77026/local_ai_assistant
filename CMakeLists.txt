@@ -29,6 +29,7 @@ add_library(assistant_core STATIC
     src/agent/IntentRouter.cpp
     src/tools/AppCatalog.cpp
     src/window/WindowManager.cpp
+    src/window/NotepadSave.cpp
     src/window/Calculator.cpp
     src/voice/VoiceInput.cpp
 )

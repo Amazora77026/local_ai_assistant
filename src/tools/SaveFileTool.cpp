@@ -1,5 +1,5 @@
 #include "agent/ToolRegistry.h"
-#include "window/WindowManager.h"
+#include "window/NotepadSave.h"
 #include <shlobj.h>
 #include <algorithm>
 #include <filesystem>
@@ -8,8 +8,8 @@ namespace {
 using WindowManager::Target;
 namespace fs = std::filesystem;
 
-fs::path fileName(const nlohmann::json& args) {
-    const auto& bytes=args.at("filename").get_ref<const std::string&>();
+fs::path fileName(const nlohmann::json& args,const char* key) {
+    auto bytes=args.value(key,"");
     return fs::path(std::u8string(bytes.begin(),bytes.end()));
 }
 
@@ -26,101 +26,135 @@ bool validName(const std::wstring& name) {
              wcschr(L"0123456789¹²³",stem.back()));
 }
 
-ToolResult saveCopy(const Target& source, const fs::path& path) {
-    auto unchanged=[&] {
-        auto now=WindowManager::inspect(source.window);
-        return now.edit==source.edit && now.pid==source.pid && now.title==source.title;
-    };
-    auto read=[&](UINT msg, WPARAM size, LPARAM data, DWORD_PTR& result) {
-        return SendMessageTimeoutW(source.edit,msg,size,data,
-            SMTO_ABORTIFHUNG|SMTO_ERRORONEXIT|SMTO_BLOCK,2000,&result);
-    };
-    DWORD_PTR length{},copied{},after{};
-    if (!unchanged() || !read(WM_GETTEXTLENGTH,0,0,length))
-        return {false,"Окно Блокнота изменилось или недоступно."};
-    if (!length) return {false,"Блокнот пуст. Файл не создан."};
-    if (length>16*1024*1024) return {false,"Документ слишком большой для чтения из Блокнота."};
-    std::wstring text(length+1,0);
-    if (!read(WM_GETTEXT,text.size(),reinterpret_cast<LPARAM>(text.data()),copied) ||
-        copied!=length || !read(WM_GETTEXTLENGTH,0,0,after) || after!=length || !unchanged())
-        return {false,"Не удалось прочитать весь документ. Повторите сохранение."};
-    int size=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),int(length),nullptr,0,nullptr,nullptr);
-    std::string bytes(size,0);
-    if (!size || !WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,text.data(),int(length),
-                                      bytes.data(),size,nullptr,nullptr))
-        return {false,"Не удалось преобразовать текст в UTF-8."};
+std::string utf8(const fs::path& path) {
+    auto bytes=path.u8string();
+    return {bytes.begin(),bytes.end()};
+}
 
-    HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE|DELETE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if (file==INVALID_HANDLE_VALUE) {
-        auto error=GetLastError();
-        if (error==ERROR_FILE_EXISTS || error==ERROR_ALREADY_EXISTS)
-            return {false,"Такой файл уже существует. Укажите другое имя."};
-        return {false,"Не удалось создать файл. Код Windows "+std::to_string(error)+"."};
+std::wstring clean(std::wstring text) {
+    text.erase(0,text.find_first_not_of(L" \t"));
+    text.erase(text.find_last_not_of(L" \t")+1);
+    if (text.size()>=2 && ((text.front()==L'"' && text.back()==L'"') ||
+                           (text.front()==L'«' && text.back()==L'»')))
+        return text.substr(1,text.size()-2);
+    return text;
+}
+
+std::wstring lower(std::wstring text) {
+    CharLowerBuffW(text.data(),DWORD(text.size()));
+    return text;
+}
+
+fs::path folderPath(const std::wstring& value) {
+    auto key=lower(value);
+    const KNOWNFOLDERID* id=nullptr;
+    if (key==L"рабочий стол" || key==L"рабочем столе") id=&FOLDERID_Desktop;
+    if (key==L"документы" || key==L"мои документы") id=&FOLDERID_Documents;
+    if (key==L"загрузки") id=&FOLDERID_Downloads;
+    if (!id) return fs::path(value).make_preferred();
+    PWSTR raw=nullptr;
+    auto hr=SHGetKnownFolderPath(*id,0,nullptr,&raw);
+    fs::path result=SUCCEEDED(hr) && raw ? raw : L"";
+    CoTaskMemFree(raw);
+    return result;
+}
+
+DirectCall parseSave(std::wstring text) {
+    text.erase(text.find_last_not_of(L" \t.!")+1);
+    auto key=lower(text);
+    for (auto phrase : {L"сохрани",L"сохранить",L"сохрани файл",L"сохрани текущий файл",
+                        L"сохрани изменения",L"сохрани документ",L"сохрани текущий документ",
+                        L"сохрани блокнот",L"сохрани в блокноте",L"сохрани этот файл",L"сохрани этот документ",
+                        L"сохрани текущий файл из блокнота",L"сохрани файл в блокноте",L"сохрани изменения в блокноте",
+                        L"сохрани текущий файл в блокноте",L"сохрани файл из блокнота"})
+        if (key==phrase) return {{{"current",true}},{}};
+
+    // Locate delimiters outside quoted names. Keep original spelling and case.
+    size_t dest=text.npos, name=text.npos, destStart=0, nameStart=0;
+    bool quoted=false;
+    for (size_t i=0;i<key.size();++i) {
+        if (key[i]==L'"' || key[i]==L'«' || key[i]==L'»') quoted=!quoted;
+        if (quoted || key[i]!=L' ') continue;
+        auto tail=std::wstring_view(key).substr(i);
+        if (name==text.npos) for (std::wstring_view m : {L" под названием ",L" под именем ",L" с именем ",L" как "})
+            if (tail.starts_with(m)) { name=i; nameStart=i+m.size(); break; }
+        if (dest==text.npos && !tail.starts_with(L" в блокнот"))
+            for (std::wstring_view m : {L" в папку ",L" в каталог ",L" по пути ",L" на ",L" в "})
+                if (tail.starts_with(m)) { dest=i; destStart=i+m.size(); break; }
     }
-    DWORD written{};
-    bool ok=WriteFile(file,bytes.data(),DWORD(size),&written,nullptr) && written==size && FlushFileBuffers(file);
-    if (!ok) {
-        FILE_DISPOSITION_INFO discard{TRUE};
-        SetFileInformationByHandle(file,FileDispositionInfo,&discard,sizeof(discard));
+    auto part=[&](size_t pos,size_t start,size_t other) {
+        return pos==text.npos ? std::wstring{} : clean(text.substr(start,other>pos ? other-start : text.npos));
+    };
+    std::wstring folder=part(dest,destStart,name), filename=part(name,nameStart,dest);
+    if (dest==text.npos && name==text.npos && key.find(L"блокнот")==key.npos) return {};
+    if (quoted || (name!=text.npos && filename.empty()))
+        return {{{"folder",""},{"filename",""}},{}};
+    if (dest==text.npos && name!=text.npos) {
+        fs::path full(filename);
+        if (full.is_absolute()) {
+            folder=full.parent_path().wstring();
+            filename=full.filename().wstring();
+        }
+    } else if (name==text.npos && !folder.empty()) {
+        fs::path full(folder);
+        std::error_code ec;
+        if (full.is_absolute() && full.has_extension() && !fs::is_directory(full,ec) &&
+            !key.substr(dest).starts_with(L" в папку ")) {
+            folder=full.parent_path().wstring();
+            filename=full.filename().wstring();
+        }
     }
-    if (!CloseHandle(file) || !ok) return {false,"Ошибка записи. Проверьте файл на рабочем столе."};
-    auto filename=path.filename().u8string();
-    return {true,"Копия сохранена на рабочем столе под именем "+std::string(filename.begin(),filename.end())+"."};
+    for (std::wstring_view ending : {L" точка пай",L" точка py",L" точка пи вай",L" точка пи-вай"})
+        if (lower(filename).ends_with(ending)) filename.replace(filename.size()-ending.size(),ending.size(),L".py");
+    return {{{"folder",utf8(folder)},{"filename",utf8(filename)}},{}};
+}
+
+ToolResult runSave(const nlohmann::json& args,bool dry) {
+    bool current=args.value("current",false);
+    if (current && dry) return {true,"save_file: текущий файл"};
+    auto folder=folderPath(fileName(args,"folder").wstring());
+    auto filename=fileName(args,"filename");
+    if (!current) {
+        if (!folder.is_absolute() || folder.native().starts_with(L"\\\\?\\") ||
+            folder.native().starts_with(L"\\\\.\\") || (!filename.empty() && !validName(filename.native())))
+            return {false,"Укажите полный путь и имя. Например, «сохрани в папку D:\\Проекты как hello.py»."};
+        std::error_code ec;
+        if (!fs::is_directory(folder,ec)) return {false,"Папка не найдена или недоступна: "+utf8(folder)};
+        if (dry) return {true,"save_file "+args.dump()};
+    }
+    return WindowManager::withEditor(true,"сохранения",[&](const Target& editor){
+        if (filename.empty()) {
+            auto title=editor.title;
+            if (title.starts_with(L"*")) title.erase(0,1);
+            for (auto suffix : {L" – Блокнот",L" - Блокнот",L" - Notepad",L" – Notepad"})
+                if (title.ends_with(suffix)) title.resize(title.size()-wcslen(suffix));
+            if (title==L"Безымянный" || title==L"Untitled" || !validName(title))
+                return ToolResult{false,"Укажите имя нового файла, например «сохрани в документы как hello.py»."};
+            if (current) return WindowManager::saveNotepad(editor,{});
+            filename=title;
+        }
+        return WindowManager::saveNotepad(editor,folder/filename);
+    });
 }
 
 class SaveFileTool final : public Tool {
 public:
     std::string name() const override { return "save_file"; }
-    std::string description() const override { return "Сохранить копию текста из Блокнота на рабочий стол в UTF-8."; }
-    bool routable() const override { return false; } // Only explicit requests supply the filename.
+    std::string description() const override { return "Сохранить текущий документ Блокнота или указать новую папку и имя."; }
+    bool routable() const override { return false; }
     std::string args_schema() const override {
-        return R"({"type":"object","properties":{"filename":{"type":"string"}},"required":["filename"]})";
+        return R"({"type":"object","properties":{"current":{"type":"boolean"},"folder":{"type":"string"},"filename":{"type":"string"}}})";
     }
     DirectCall match(const std::string& input,const std::string& normalized,bool) const override {
-        if (!normalized.starts_with("сохрани ") && !normalized.starts_with("сохранить ")) return {};
-        auto pos=normalized.find("блокнот");
-        if (pos==std::string::npos) return {};
-        std::string filename;
-        for (std::string marker : {"на рабочий стол под названием ","на рабочий стол под именем ",
-                                   "на рабочий стол с именем ","на рабочий стол как "}) {
-            auto start=normalized.find(marker,pos);
-            if (start==std::string::npos) continue;
-            if (start+marker.size()>=input.size()) break;
-            filename=input.substr(start+marker.size());
-            filename.erase(filename.find_last_not_of(" \t.!")+1);
-            filename.erase(0,filename.find_first_not_of(" \t"));
-            if (filename.size()>=2 && filename.front()=='"' && filename.back()=='"')
-                filename=filename.substr(1,filename.size()-2);
-            else if (filename.starts_with("«") && filename.ends_with("»"))
-                filename=filename.substr(2,filename.size()-4);
-            else {
-                for (std::string ending : {" точка пай", " точка py", " точка пи вай", " точка пи-вай"})
-                    if (normalized.ends_with(ending) && filename.size()>ending.size())
-                        filename.replace(filename.size()-ending.size(),ending.size(),".py");
-            }
-            break;
-        }
-        return {{{"filename",filename}},{}};
+        if (normalized!="сохрани" && normalized!="сохранить" &&
+            !normalized.starts_with("сохрани ") && !normalized.starts_with("сохранить ")) return {};
+        return parseSave(fs::path(std::u8string(input.begin(),input.end())).wstring());
     }
     ToolResult execute(const nlohmann::json& args,const ToolContext& ctx) override {
-        auto name=fileName(args);
-        if (!ctx.direct || !validName(name.native()))
-            return {false,"Укажите имя без пути. Например, «сохрани из Блокнота на рабочий стол как hello.py»."};
-        if (ctx.dry_run) return Tool::execute(args,ctx);
-        return invoke(args);
+        if (!ctx.direct) return {false,"Укажите команду сохранения явно."};
+        return runSave(args,ctx.dry_run);
     }
-    ToolResult invoke(const nlohmann::json& args) override {
-        auto filename=fileName(args);
-        if (!validName(filename.native())) return {false,"Недопустимое имя файла."};
-        PWSTR desktop=nullptr;
-        auto hr=SHGetKnownFolderPath(FOLDERID_Desktop,0,nullptr,&desktop);
-        fs::path folder=desktop ? desktop : L"";
-        CoTaskMemFree(desktop);
-        if (FAILED(hr) || folder.empty()) return {false,"Не удалось найти рабочий стол."};
-        return WindowManager::withEditor(true,"сохранения",[&](const Target& editor){
-            return saveCopy(editor,folder/filename);
-        });
-    }
+    ToolResult invoke(const nlohmann::json& args) override { return runSave(args,false); }
 };
 }
 REGISTER_TOOL(SaveFileTool)
