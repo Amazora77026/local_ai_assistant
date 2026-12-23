@@ -94,6 +94,8 @@ struct Desktop {
     bool prompt(std::string& answer) {
         if (closing) return false;
         auto question = log.str();
+        while (question.starts_with("[") && question.find('\n') != std::string::npos)
+            question.erase(0,question.find('\n')+1);
         log.str("");
         log.clear();
         emit(Event::Question,question);
@@ -226,6 +228,13 @@ struct Desktop {
             break;
         case Event::Question:
             SetWindowTextW(edit,L"");
+            if (speaking && !dry) {
+                auto prompt = text.substr(text.find_last_of('\n') + 1);
+                if (prompt.starts_with("Номер окна")) prompt="В какое окно добавить текст? Укажите номер.";
+                else if (prompt.starts_with("Номер калькулятора")) prompt="Какой калькулятор выбрать? Укажите номер.";
+                else if (prompt.starts_with("Номер для запуска")) prompt="Какое приложение открыть? Укажите номер.";
+                speech.say(prompt);
+            }
             append(L"УТОЧНЕНИЕ",text,teal); set(State::Question,L"Жду ответа"); break;
         case Event::Answer:
             append(L"АССИСТЕНТ",text,teal);

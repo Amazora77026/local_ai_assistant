@@ -7,10 +7,12 @@ struct ToolResult {
 	std::string output;
 };
 
+class LlmEngine;
 struct ToolContext {
     bool dry_run;
     bool direct;
     std::string request;
+    LlmEngine* model = nullptr;
 };
 
 struct DirectCall {

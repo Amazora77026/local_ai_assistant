@@ -18,7 +18,11 @@ ComPtr<IUIAutomationInvokePattern> findDigit(IUIAutomation* ui, HWND window, cha
     ComPtr<IUIAutomationCondition> condition;
     ComPtr<IUIAutomationInvokePattern> invoke;
     if (FAILED(ui->ElementFromHandle(window, &root))) return {};
-    std::wstring id = L"num" + std::to_wstring(digit - '0') + L"Button";
+    static const std::map<char,std::wstring> operators{
+        {'-', L"minusButton"}, {'+', L"plusButton"}, {'*', L"multiplyButton"},
+        {'/', L"divideButton"}, {'=', L"equalButton"}
+    };
+    std::wstring id = operators.contains(digit) ? operators.at(digit) : L"num" + std::to_wstring(digit - '0') + L"Button";
     VARIANT value{};
     value.vt = VT_BSTR;
     value.bstrVal = SysAllocString(id.c_str());
@@ -45,7 +49,12 @@ ComPtr<IUIAutomationInvokePattern> findDigit(IUIAutomation* ui, HWND window, cha
 }
 
 ToolResult Calculator::enterDigits(const std::string& digits) {
-    if (digits.empty() || digits.size() > 16 || digits.find_first_not_of("0123456789") != std::string::npos)
+    const bool operation = digits.size() >= 3 && digits.back() == '=' &&
+        std::string("+-*/").find(digits.front()) != std::string::npos;
+    auto number = operation ? digits.substr(1,digits.size()-2) : digits;
+    if (digits.starts_with("/") && number.find_first_not_of('0') == std::string::npos)
+        return {false,"На ноль делить нельзя."};
+    if (number.empty() || number.size() > 16 || number.find_first_not_of("0123456789") != std::string::npos)
         return {false, "Поддерживаются только 1–16 цифр."};
     Apartment com;
     ComPtr<IUIAutomation> ui;
@@ -57,20 +66,26 @@ ToolResult Calculator::enterDigits(const std::string& digits) {
         if (findDigit(ui.Get(), w.window, digits.front())) candidates.push_back(w);
     }
     if (candidates.empty()) return {false, "Нет доступных кнопок. Откройте Калькулятор Windows в обычном режиме."};
-    if (candidates.size() != 1) return {false, "Найдено несколько калькуляторов. Оставьте одно окно."};
-    const auto& w = candidates.front();
+    size_t index=1;
+    if (candidates.size()>1) {
+        for (size_t i=0;i<candidates.size();++i)
+            std::cout << i+1 << ". " << WindowManager::label(candidates[i]) << '\n';
+        std::cout << "Номер калькулятора, Enter — отмена: " << std::flush;
+        std::string answer;
+        if (!readLineUtf8(answer) || answer.empty() || answer.size()>5 ||
+            answer.find_first_not_of("0123456789")!=std::string::npos ||
+            !(index=std::stoul(answer)) || index>candidates.size()) return {false,"Отменено."};
+    }
+    const auto& w = candidates[index-1];
     std::map<char, ComPtr<IUIAutomationInvokePattern>> buttons;
     for (char c : digits) {
         if (buttons.contains(c)) continue;
         buttons[c] = findDigit(ui.Get(), w.window, c);
         if (!buttons[c]) return {false, "Кнопка недоступна."};
     }
-    std::cout << WindowManager::label(w) << " — нажать " << digits << " без очистки? [y/N] " << std::flush;
-    std::string answer;
-    if (!readLineUtf8(answer) || answer != "y") return {false, "Отменено."};
     if (WindowManager::inspect(w.window).pid != w.pid) return {false, "Окно изменилось."};
     for (char c : digits) {
         if (FAILED(buttons.at(c)->Invoke())) return {false, "Ввод прерван. Проверьте показания калькулятора."};
     }
-    return {true, "Калькулятору отправлены цифры " + digits};
+    return {true, "Калькулятору отправлено " + digits};
 }

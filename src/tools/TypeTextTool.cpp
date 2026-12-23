@@ -1,3 +1,4 @@
+#include "llm/LlmEngine.h"
 #include "agent/ToolRegistry.h"
 #include "window/Calculator.h"
 #include "tools/TypeTextTool.h"
@@ -35,15 +36,15 @@ ToolResult appendText(const Target& target, const std::wstring& text) {
 std::string TypeTextTool::name() const { return "type_text"; }
 std::string TypeTextTool::description() const { return "Ввести дословный текст в окно или цифры в калькулятор."; }
 std::string TypeTextTool::args_schema() const {
-    return R"({"type":"object","properties":{"text":{"type":"string"},"target":{"type":"string","enum":["calc"]}},"required":["text"]})";
+    return R"({"type":"object","properties":{"text":{"type":"string"},"target":{"type":"string","enum":["calc","notepad"]},"mode":{"type":"string","enum":["literal","auto","compose"]},"op":{"type":"string","enum":["+","-","*","/"]}},"required":["text"]})";
 }
 
 ToolResult TypeTextTool::invoke(const nlohmann::json& args) {
     if (!args.contains("text") || !args["text"].is_string()) return {false, "Ожидается текст."};
     auto text = args.at("text").get<std::string>();
     if (args.contains("target")) {
-        if (args["target"] == "calc") return Calculator::enterDigits(text);
-        return {false, "Неизвестное окно назначения."};
+        if (args["target"] == "calc") return Calculator::enterDigits(args.contains("op") ? args.at("op").get<std::string>()+text+"=" : text);
+        if (args["target"] != "notepad") return {false, "Неизвестное окно назначения."};
     }
     if (text.empty() || text.find('\0') != std::string::npos) return {false, "Некорректный текст."};
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0);
@@ -55,9 +56,16 @@ ToolResult TypeTextTool::invoke(const nlohmann::json& args) {
 
     for (;;) {
         auto targets = WindowManager::list();
-        std::erase_if(targets, [](const Target& item) { return !item.edit; });
+        bool notepad = args.value("target","") == "notepad";
+        std::erase_if(targets, [notepad](const Target& item) {
+            if (!item.edit) return true;
+            wchar_t cls[128]{};
+            GetClassNameW(item.window,cls,128);
+            return notepad && _wcsicmp(cls,L"Notepad") != 0;
+        });
+        if (targets.empty()) return {false, "Откройте классический Блокнот и повторите команду."};
+        if (targets.size()==1) return appendText(targets.front(),wide);
         std::cout << "Добавить в конец: " << args.at("text").dump() << '\n';
-        if (targets.empty()) std::cout << "Нет подходящих редакторов. Откройте классический Блокнот.\n";
         for (size_t i = 0; i < targets.size(); ++i)
             std::cout << i+1 << ". " << label(targets[i]) << '\n';
         std::cout << "Номер окна для вставки, r — обновить, Enter — отмена: " << std::flush;
@@ -76,7 +84,23 @@ ToolResult TypeTextTool::invoke(const nlohmann::json& args) {
 
 DirectCall TypeTextTool::match(const std::string& input, const std::string& normalized, bool followUp) const {
     if (input.starts_with("/type ")) return {{{"text",input.substr(6)}}, {}};
-    for (std::string verb : {"напиши ", "введи ", "напечатай ", "набери "}) {
+    static const std::map<std::string,std::string> operations{
+        {"вычти ","-"},{"вычесть ","-"},{"вычьте ","-"},{"вычти из ","-"},{"вычтите ","-"},
+        {"отними ","-"},{"прибавь ","+"},{"добавь ","+"},{"умножь ","*"},{"раздели ","/"},{"подели ","/"}
+    };
+    for (auto& [verb,op] : operations) {
+        if (!normalized.starts_with(verb) || normalized.find("калькулятор")==std::string::npos) continue;
+        auto value = normalized.substr(verb.size());
+        for (std::string marker : {"из калькулятора", "в калькуляторе", "к калькулятору", "в калькулятор"}) {
+            auto pos=value.find(marker);
+            if (pos!=std::string::npos) { value.erase(pos,marker.size()); break; }
+        }
+        value.erase(0,value.find_first_not_of(' '));
+        value.erase(value.find_last_not_of(' ')+1);
+        if (value.starts_with("на ")) value.erase(0,std::string("на ").size());
+        return {{{"target","calc"},{"op",op},{"text",value}},{}};
+    }
+    for (std::string verb : {"напиши ", "введи ", "напечатай ", "набери ", "сочини ", "придумай "}) {
         if (!normalized.starts_with(verb)) continue;
         auto body = normalized.substr(verb.size());
         std::string target = "в калькулятор";
@@ -86,11 +110,24 @@ DirectCall TypeTextTool::match(const std::string& input, const std::string& norm
             auto text = input.substr(verb.size());
             for (std::string marker : {"в блокнот ", "в блокноте "}) {
                 if (!body.starts_with(marker)) continue;
-                auto literal = text.substr(marker.size());
-                if (literal.size() >= 2 && literal.front() == '"' && literal.back() == '"')
-                    literal = literal.substr(1,literal.size()-2);
-                return {{{"text",literal}}, {}};
+                text.erase(0,marker.size());
+                body.erase(0,marker.size());
+                std::string mode = verb=="напиши " ? "auto" : (verb=="сочини " || verb=="придумай " ? "compose" : "literal");
+                if (mode=="auto") {
+                    for (auto hint : {"стих","рассказ","сказк","письмо","поздравлен","придумай","сочини","составь","любой ","любое ","любую "})
+                        if (body.find(hint)!=std::string::npos) mode="compose";
+                }
+                for (std::string prefix : {"дословно ", "дословно: ", "буквально "})
+                    if (body.starts_with(prefix)) { text.erase(0,prefix.size()); mode="literal"; break; }
+                if (text.ends_with("\".") || text.ends_with("».")) text.pop_back();
+                if (text.size()>=2 && text.front()=='"' && text.back()=='"') {
+                    text=text.substr(1,text.size()-2); mode="literal";
+                } else if (text.starts_with("«") && text.ends_with("»")) {
+                    text=text.substr(2,text.size()-4); mode="literal";
+                }
+                return {{{"target","notepad"},{"text",text},{"mode",mode}},{}};
             }
+            if (verb=="сочини " || verb=="придумай ") return {};
             for (std::string marker : {"в выбранное окно ", "в выбранном окне ", "в активном окне ", "в активное окно "}) {
                 if (body.starts_with(marker)) return {{{"text",text.substr(marker.size())}}, {}};
             }
@@ -112,9 +149,53 @@ ToolResult TypeTextTool::execute(const nlohmann::json& args, const ToolContext& 
     auto text = args.at("text").get<std::string>();
     if (text.empty() || ctx.request.find(text) == std::string::npos)
         return {false, "Ввод отменён: укажите точный текст в кавычках."};
-    if (args.contains("target") && (text.size() > 16 || text.find_first_not_of("0123456789") != std::string::npos))
+    if (!ctx.direct) {
+        auto pos=ctx.request.find("в блокнот");
+        if (pos==std::string::npos || args.contains("op") || args.value("target","")=="calc")
+            return {false,"Уточните команду: используйте «введи в блокнот» или «введи в калькулятор»."};
+        auto safe=args;
+        safe["target"]="notepad";
+        return Tool::execute(safe,ctx);
+    }
+    if (args.value("op","")=="/" && text.find_first_not_of('0')==std::string::npos) return {false,"На ноль делить нельзя."};
+    if (args.value("target","")=="calc" && (text.size() > 16 || text.find_first_not_of("0123456789") != std::string::npos))
         return {false, "Для калькулятора укажите от 1 до 16 цифр."};
-    return Tool::execute(args, ctx);
+    auto mode=args.value("mode","literal");
+    if (mode=="auto" && ctx.model) {
+        mode=ctx.model->chat_grammar({
+            {"system","После команды написать в Блокнот дан текст. literal — готовая фраза, имя, приветствие, данные. compose — просьба создать или привести стих, письмо, рассказ, список или другой материал. При сомнении literal."},
+            {"user",text}}, "root ::= \"literal\" | \"compose\"\n");
+    }
+    if (mode!="compose") return Tool::execute(args,ctx);
+    if (!ctx.model) return {false,"Модель недоступна."};
+    std::string content;
+    int count=MultiByteToWideChar(CP_UTF8,0,text.data(),int(text.size()),nullptr,0);
+    std::wstring title(count,0);
+    MultiByteToWideChar(CP_UTF8,0,text.data(),int(text.size()),title.data(),count);
+    CharLowerBuffW(title.data(),count);
+    if (title.find(L"пушкин")!=std::wstring::npos && title.find(L"стих")!=std::wstring::npos &&
+        (title.starts_with(L"любо") || title.find(L"я вас любил")!=std::wstring::npos)) {
+        content=R"(А. С. Пушкин — «Я вас любил…»
+
+Я вас любил: любовь еще, быть может,
+В душе моей угасла не совсем;
+Но пусть она вас больше не тревожит;
+Я не хочу печалить вас ничем.
+Я вас любил безмолвно, безнадежно,
+То робостью, то ревностью томим;
+Я вас любил так искренно, так нежно,
+Как дай вам бог любимой быть другим.)";
+    } else content=ctx.model->chat({
+        {"system","Напиши только содержимое документа на русском языке без пояснений и Markdown. Для стихов сохраняй переносы строк. Если просят известное стихотворение, выбери короткое произведение. Не выдавай собственные стихи за оригинал."},
+        {"user",text}});
+    if (content.empty() || content==text) return {false,"Не удалось подготовить текст."};
+    if (ctx.dry_run) return {true,"Предпросмотр для Блокнота:\n"+content};
+    std::string lines;
+    for (char ch:content) {
+        if (ch=='\n' && (lines.empty() || lines.back()!='\r')) lines+='\r';
+        lines+=ch;
+    }
+    return invoke({{"text",lines},{"target","notepad"}});
 }
 
 REGISTER_TOOL(TypeTextTool)

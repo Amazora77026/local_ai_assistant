@@ -64,7 +64,7 @@ std::string AgentLoop::run(const std::string& user_input, const std::string& sys
         if (!executed.insert(call).second) return "Остановлено: повтор действия.";
         if (stop_) return "Остановлено.";
         std::cout << "[" << step << "] " << call << std::endl;
-        auto result = tool->execute(args, {cfg_.dry_run, explicitCall, request});
+        auto result = tool->execute(args, {cfg_.dry_run, explicitCall, request, &llm_});
         if (!result.ok) return result.output;
         if (cfg_.dry_run) summary += "[dry-run] ";
         summary += result.output;
