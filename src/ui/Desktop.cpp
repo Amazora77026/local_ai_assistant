@@ -267,7 +267,9 @@ struct Desktop {
             SetWindowTextW(edit,L"");
             if (speaking && !dry) {
                 auto prompt = text.substr(text.find_last_of('\n') + 1);
-                if (prompt.starts_with("Номер окна")) prompt=text.substr(0,text.find_last_of('\n')+1)+"В какое окно добавить текст? Назовите номер.";
+                if (prompt.starts_with("Номер окна")) prompt=text.substr(0,text.find_last_of('\n')+1)+
+                    (prompt.starts_with("Номер окна для сохранения") ? "Из какого окна сохранить текст? Назовите номер." :
+                                                                  "В какое окно добавить текст? Назовите номер.");
                 else if (prompt.starts_with("Номер калькулятора")) prompt="Какой калькулятор выбрать? Укажите номер.";
                 else if (prompt.starts_with("Номер для запуска")) prompt="Какое приложение открыть? Укажите номер.";
                 speech.say(prompt);
