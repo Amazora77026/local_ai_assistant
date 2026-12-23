@@ -109,6 +109,7 @@ struct Desktop {
                 if (closing) return false;
                 emit(Event::Transcript,phrase);
                 auto w=wide(phrase);
+                w.erase(0,w.find_first_not_of(L" \t"));
                 CharLowerBuffW(w.data(),DWORD(w.size()));
                 w.erase(w.find_last_not_of(L" .!?,")+1);
                 if (w==L"отмена" || w==L"отменить") return false;
@@ -116,15 +117,16 @@ struct Desktop {
                     answer="пустой";
                     return true;
                 }
+                std::replace(w.begin(),w.end(),L'ё',L'е');
                 for (std::wstring prefix : {L"во ",L"в ",L"окно ",L"номер "})
                     if (w.starts_with(prefix)) w.erase(0,prefix.size());
                 if (w.ends_with(L" окно")) w.resize(w.size()-5);
-                static const std::wstring words[][3]={
-                    {L"один",L"первый",L"первое"},{L"два",L"второй",L"второе"},
-                    {L"три",L"третий",L"третье"},{L"четыре",L"четвёртый",L"четвёртое"},
-                    {L"пять",L"пятый",L"пятое"},{L"шесть",L"шестой",L"шестое"},
-                    {L"семь",L"седьмой",L"седьмое"},{L"восемь",L"восьмой",L"восьмое"},
-                    {L"девять",L"девятый",L"девятое"},{L"десять",L"десятый",L"десятое"}};
+                static const std::wstring words[][5]={
+                    {L"один",L"первый",L"первое",L"первая",L"первую"},{L"два",L"второй",L"второе",L"вторая",L"вторую"},
+                    {L"три",L"третий",L"третье",L"третья",L"третью"},{L"четыре",L"четвертый",L"четвертое",L"четвертая",L"четвертую"},
+                    {L"пять",L"пятый",L"пятое",L"пятая",L"пятую"},{L"шесть",L"шестой",L"шестое",L"шестая",L"шестую"},
+                    {L"семь",L"седьмой",L"седьмое",L"седьмая",L"седьмую"},{L"восемь",L"восьмой",L"восьмое",L"восьмая",L"восьмую"},
+                    {L"девять",L"девятый",L"девятое",L"девятая",L"девятую"},{L"десять",L"десятый",L"десятое",L"десятая",L"десятую"}};
                 for (size_t i=0;i<std::size(words);++i)
                     for (const auto& word:words[i]) if (word==w) w=std::to_wstring(i+1);
                 if (!w.empty() && w.size()<6 && w.find_first_not_of(L"0123456789")==std::wstring::npos) {

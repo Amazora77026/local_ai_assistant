@@ -56,12 +56,44 @@ ToolResult appendText(const Target& target, const std::wstring& text) {
         return {false, "Не удалось подтвердить полную вставку. Проверьте документ перед повтором."};
     return {true, "Текст добавлен в конец документа."};
 }
+
+ToolResult writeNewNotepad(const std::wstring& text) {
+    wchar_t system[MAX_PATH]{};
+    auto size=GetSystemDirectoryW(system,MAX_PATH);
+    if (!size || size>=MAX_PATH) return {false,"Не найден системный каталог."};
+    auto path=std::wstring(system)+L"\\notepad.exe";
+    STARTUPINFOW startup{};
+    startup.cb=sizeof(startup);
+    startup.dwFlags=STARTF_USESHOWWINDOW;
+    startup.wShowWindow=SW_SHOWNOACTIVATE;
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(path.c_str(),nullptr,nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process))
+        return {false,"Не удалось открыть новый Блокнот."};
+    CloseHandle(process.hThread);
+    // Only the process we launched may receive the text, even on timeout.
+    Target editor{};
+    for (int i=0;i<100 && !editor.edit;++i) {
+        if (WaitForSingleObject(process.hProcess,50)!=WAIT_TIMEOUT) break;
+        for (const auto& item : WindowManager::list()) {
+            if (item.pid!=process.dwProcessId || !item.edit) continue;
+            wchar_t cls[128]{};
+            GetClassNameW(item.window,cls,128);
+            if (!_wcsicmp(cls,L"Notepad")) { editor=item; break; }
+        }
+    }
+    CloseHandle(process.hProcess);
+    DWORD_PTR length{};
+    if (!editor.edit || !SendMessageTimeoutW(editor.edit,WM_GETTEXTLENGTH,0,0,
+            SMTO_ABORTIFHUNG|SMTO_BLOCK,500,&length) || length)
+        return {false,"Не удалось подтвердить новое пустое окно Блокнота. Текст не вставлен."};
+    return appendText(editor,text);
+}
 }
 
 std::string TypeTextTool::name() const { return "type_text"; }
 std::string TypeTextTool::description() const { return "Ввести дословный текст в окно или цифры в калькулятор."; }
 std::string TypeTextTool::args_schema() const {
-    return R"({"type":"object","properties":{"text":{"type":"string"},"target":{"type":"string","enum":["calc","notepad"]},"mode":{"type":"string","enum":["literal","auto","compose"]},"op":{"type":"string","enum":["+","-","*","/"]}},"required":["text"]})";
+    return R"({"type":"object","properties":{"text":{"type":"string"},"target":{"type":"string","enum":["calc","notepad","new_notepad"]},"mode":{"type":"string","enum":["literal","auto","compose"]},"op":{"type":"string","enum":["+","-","*","/"]}},"required":["text"]})";
 }
 
 ToolResult TypeTextTool::invoke(const nlohmann::json& args) {
@@ -69,7 +101,7 @@ ToolResult TypeTextTool::invoke(const nlohmann::json& args) {
     auto text = args.at("text").get<std::string>();
     if (args.contains("target")) {
         if (args["target"] == "calc") return Calculator::enterDigits(args.contains("op") ? args.at("op").get<std::string>()+text+"=" : text);
-        if (args["target"] != "notepad") return {false, "Неизвестное окно назначения."};
+        if (args["target"] != "notepad" && args["target"] != "new_notepad") return {false, "Неизвестное окно назначения."};
     }
     if (text.empty() || text.find('\0') != std::string::npos) return {false, "Некорректный текст."};
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0);
@@ -79,6 +111,7 @@ ToolResult TypeTextTool::invoke(const nlohmann::json& args) {
     for (size_t i = 0; i < wide.size(); ++i)
         if (wide[i] == L'\n' && (!i || wide[i-1] != L'\r')) wide.insert(i++, 1, L'\r');
 
+    if (args.value("target","")=="new_notepad") return writeNewNotepad(wide);
     for (;;) {
         auto targets = WindowManager::list();
         bool notepad = args.value("target","") == "notepad";
@@ -140,12 +173,16 @@ DirectCall TypeTextTool::match(const std::string& input, const std::string& norm
         else if (body.ends_with(" " + target)) body.resize(body.size()-target.size()-1);
         else {
             auto text = input.substr(verb.size());
-            for (std::string marker : {"в блокнот ", "в блокноте "}) {
+            for (std::string marker : {"в блокнот ", "в блокноте ", "в новый блокнот ", "в новой блокнот ",
+                    "в новом блокноте ", "в ещё один блокнот ", "в еще один блокнот "}) {
                 if (!body.starts_with(marker)) continue;
+                bool fresh=marker!="в блокнот " && marker!="в блокноте ";
                 text.erase(0,marker.size());
                 body.erase(0,marker.size());
                 std::string mode = verb=="напиши " ? "auto" : (verb=="сочини " || verb=="придумай " ? "compose" : "literal");
                 if (mode=="auto") {
+                    for (auto prefix : {"программу ","код ","скрипт ","функцию ","пример кода "})
+                        if (body.starts_with(prefix)) mode="compose";
                     for (auto hint : {"стих","рассказ","сказк","письмо","поздравлен","придумай","сочини","составь","любой ","любое ","любую "})
                         if (body.find(hint)!=std::string::npos) mode="compose";
                 }
@@ -157,7 +194,7 @@ DirectCall TypeTextTool::match(const std::string& input, const std::string& norm
                 } else if (text.starts_with("«") && text.ends_with("»")) {
                     text=text.substr(2,text.size()-4); mode="literal";
                 }
-                return {{{"target","notepad"},{"text",text},{"mode",mode}},{}};
+                return {{{"target",fresh ? "new_notepad" : "notepad"},{"text",text},{"mode",mode}},{}};
             }
             if (verb=="сочини " || verb=="придумай ") return {};
             for (std::string marker : {"в выбранное окно ", "в выбранном окне ", "в активном окне ", "в активное окно "}) {
@@ -218,7 +255,7 @@ ToolResult TypeTextTool::execute(const nlohmann::json& args, const ToolContext& 
 Я вас любил так искренно, так нежно,
 Как дай вам бог любимой быть другим.)";
     } else content=ctx.model->chat({
-        {"system","Напиши только содержимое документа на русском языке без пояснений и Markdown. Для стихов сохраняй переносы строк. Если просят известное стихотворение, выбери короткое произведение. Не выдавай собственные стихи за оригинал."},
+        {"system","Напиши только содержимое документа на русском языке без пояснений и Markdown. Для программ верни только исходный код без тройных кавычек Markdown, точно сохрани заданные строки вывода. Для стихов сохраняй переносы строк. Если просят известное стихотворение, выбери короткое произведение. Не выдавай собственные стихи за оригинал."},
         {"user",text}});
     if (content.empty() || content==text) return {false,"Не удалось подготовить текст."};
     if (ctx.dry_run) return {true,"Предпросмотр для Блокнота:\n"+content};
@@ -227,7 +264,7 @@ ToolResult TypeTextTool::execute(const nlohmann::json& args, const ToolContext& 
         if (ch=='\n' && (lines.empty() || lines.back()!='\r')) lines+='\r';
         lines+=ch;
     }
-    return invoke({{"text",lines},{"target","notepad"}});
+    return invoke({{"text",lines},{"target",args.at("target")}});
 }
 
 REGISTER_TOOL(TypeTextTool)
