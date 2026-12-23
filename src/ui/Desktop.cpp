@@ -91,7 +91,7 @@ struct Desktop {
         }
         cv.notify_one();
     }
-    bool prompt(std::string& answer) {
+    bool prompt(std::string& answer, const VoiceInput& voice) {
         if (closing) return false;
         auto question = log.str();
         while (question.starts_with("[") && question.find('\n') != std::string::npos)
@@ -100,7 +100,42 @@ struct Desktop {
         log.clear();
         emit(Event::Question,question);
         bool ignored;
-        return receive(answer,ignored);
+        while (receive(answer,ignored)) {
+            if (answer!="/voice") return true;
+            try {
+                auto phrase=voice.transcribe("",stop,[this](bool on) {
+                    emit(on ? Event::Recording : Event::Processing);
+                });
+                if (closing) return false;
+                emit(Event::Transcript,phrase);
+                auto w=wide(phrase);
+                CharLowerBuffW(w.data(),DWORD(w.size()));
+                w.erase(w.find_last_not_of(L" .!?,")+1);
+                if (w==L"отмена" || w==L"отменить") return false;
+                if (w==L"в пустой" || w==L"пустой" || w==L"пустое" || w==L"в пустое") {
+                    answer="пустой";
+                    return true;
+                }
+                for (std::wstring prefix : {L"во ",L"в ",L"окно ",L"номер "})
+                    if (w.starts_with(prefix)) w.erase(0,prefix.size());
+                if (w.ends_with(L" окно")) w.resize(w.size()-5);
+                static const std::wstring words[][3]={
+                    {L"один",L"первый",L"первое"},{L"два",L"второй",L"второе"},
+                    {L"три",L"третий",L"третье"},{L"четыре",L"четвёртый",L"четвёртое"},
+                    {L"пять",L"пятый",L"пятое"},{L"шесть",L"шестой",L"шестое"},
+                    {L"семь",L"седьмой",L"седьмое"},{L"восемь",L"восьмой",L"восьмое"},
+                    {L"девять",L"девятый",L"девятое"},{L"десять",L"десятый",L"десятое"}};
+                for (size_t i=0;i<std::size(words);++i)
+                    for (const auto& word:words[i]) if (word==w) w=std::to_wstring(i+1);
+                if (!w.empty() && w.size()<6 && w.find_first_not_of(L"0123456789")==std::wstring::npos) {
+                    answer=std::to_string(std::stoul(w));
+                    return true;
+                }
+                emit(Event::Error,"Не понял номер. Повторите или нажмите «Отмена».");
+            } catch (const std::exception& ex) { emit(Event::Error,ex.what()); }
+            emit(Event::Question,question);
+        }
+        return false;
     }
     void handle(Session& session, std::string input, bool check) {
         if (input == "/reset") { session.loop->reset(); return; }
@@ -139,11 +174,11 @@ struct Desktop {
     }
     void run() {
         auto previous = std::cout.rdbuf(log.rdbuf());
-        interactiveInput = [this](std::string& answer){return prompt(answer);};
         try {
             AgentConfig agent;
             agent.dry_run = dry;
             Session session(agent);
+            interactiveInput = [&](std::string& answer){return prompt(answer,session.voice);};
             emit(Event::Ready);
             bool check;
             std::string input;
@@ -183,11 +218,11 @@ struct Desktop {
         status=line;
         bool idle=next==State::Idle, ask=next==State::Question, rec=next==State::Recording;
         for (int id : {Tools,Apps,Windows,Reset,Preview,Route}) EnableWindow(item(id),idle);
-        EnableWindow(item(Mic),idle||rec);
+        EnableWindow(item(Mic),idle||rec||ask);
         EnableWindow(edit,idle||ask);
         EnableWindow(item(Send),idle||ask);
         ShowWindow(item(Cancel),ask?SW_SHOW:SW_HIDE);
-        ShowWindow(item(Mic),ask?SW_HIDE:SW_SHOW);
+        ShowWindow(item(Mic),SW_SHOW);
         SetWindowTextW(item(Mic),rec ? L"Стоп" : L"Запись");
         SetWindowTextW(item(Send),ask ? L"Ответить" : L"Отправить");
         SendMessageW(edit,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(ask ? L"Введите номер или ответ…" : L"Сообщение или команда…"));
@@ -230,7 +265,7 @@ struct Desktop {
             SetWindowTextW(edit,L"");
             if (speaking && !dry) {
                 auto prompt = text.substr(text.find_last_of('\n') + 1);
-                if (prompt.starts_with("Номер окна")) prompt="В какое окно добавить текст? Укажите номер.";
+                if (prompt.starts_with("Номер окна")) prompt=text.substr(0,text.find_last_of('\n')+1)+"В какое окно добавить текст? Назовите номер.";
                 else if (prompt.starts_with("Номер калькулятора")) prompt="Какой калькулятор выбрать? Укажите номер.";
                 else if (prompt.starts_with("Номер для запуска")) prompt="Какое приложение открыть? Укажите номер.";
                 speech.say(prompt);
@@ -269,7 +304,7 @@ struct Desktop {
             return;
         }
         bool ask=state==State::Question;
-        if (state!=State::Idle && !(ask && (id==Send || id==Cancel))) return;
+        if (state!=State::Idle && !(ask && (id==Send || id==Cancel || id==Mic))) return;
         if (id==Preview) {
             preview=!preview;
             SetWindowTextW(item(Preview),preview?L"Сначала в поле":L"Автоотправка");
@@ -308,6 +343,7 @@ struct Desktop {
             SetWindowTextW(edit,L"");
             append(L"АССИСТЕНТ","Начат новый чат.",teal);
         } else if (id==Send && !input.empty() && !input.starts_with("/voice")) append(L"ВЫ",input,muted);
+        if (ask && id==Mic) { ResetEvent(stop); voiceEnd=0; }
         if (!ask) {
             draft=readText(edit);
             if (input=="/voice" || input.starts_with("/voice ")) {
@@ -377,7 +413,8 @@ struct Desktop {
         move(Preview,px(12),height-px(108),px(185),px(42));
         move(Chat,px(250),px(92),width-px(288),height-px(216));
         move(Input,px(249),height-px(68),width-px(519),px(27));
-        for (int id : {Mic,Cancel}) move(id,width-px(254),height-px(78),px(101),px(44));
+        move(Cancel,px(16),px(378),px(176),px(42));
+        move(Mic,width-px(254),height-px(78),px(101),px(44));
         move(Send,width-px(144),height-px(78),px(114),px(44));
         InvalidateRect(win,nullptr,TRUE);
     }
@@ -450,7 +487,7 @@ struct Desktop {
         if (!self) return DefWindowProcW(window,msg,w,l);
         switch(msg) {
         case WM_CREATE: self->create(); return 0;
-        case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize={self->px(735),self->px(630)}; return 0;
+        case WM_GETMINMAXINFO: reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize={self->px(735),self->px(680)}; return 0;
         case WM_SIZE: if (w!=SIZE_MINIMIZED) self->layout(LOWORD(l),HIWORD(l)); return 0;
         case WM_PAINT: self->paint(); return 0;
         case WM_ERASEBKGND: return 1;

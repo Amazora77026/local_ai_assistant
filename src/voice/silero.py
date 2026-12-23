@@ -13,7 +13,60 @@ RATE = 24000
 model = None
 
 
+SMALL = "ноль один два три четыре пять шесть семь восемь девять десять одиннадцать двенадцать тринадцать четырнадцать пятнадцать шестнадцать семнадцать восемнадцать девятнадцать".split()
+TENS = "_ _ двадцать тридцать сорок пятьдесят шестьдесят семьдесят восемьдесят девяносто".split()
+HUNDREDS = "_ сто двести триста четыреста пятьсот шестьсот семьсот восемьсот девятьсот".split()
+DAYS = "_ первое второе третье четвёртое пятое шестое седьмое восьмое девятое десятое одиннадцатое двенадцатое тринадцатое четырнадцатое пятнадцатое шестнадцатое семнадцатое восемнадцатое девятнадцатое двадцатое".split()
+MONTHS = "_ января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split()
+
+
+def number(s):
+    if len(s) > 3 or (len(s) > 1 and s.startswith("0")):
+        return " ".join(SMALL[int(c)] for c in s)
+    n = int(s)
+    words = []
+    if n >= 100:
+        words.append(HUNDREDS[n // 100])
+        n %= 100
+    if n >= 20:
+        words.append(TENS[n // 10])
+        n %= 10
+    if n or not words:
+        words.append(SMALL[n])
+    return " ".join(words)
+
+
+def ordinal(n):
+    if n <= 20:
+        return DAYS[n]
+    if n == 30:
+        return "тридцатое"
+    return TENS[n // 10] + " " + DAYS[n % 10]
+
+
+def date_words(match):
+    day, month, year = map(int, match.groups())
+    if not (1 <= day <= 31 and 1 <= month <= 12 and 2001 <= year <= 2099):
+        return match[0]
+    y = year % 100
+    if y < 32:
+        ending = ordinal(y)
+    elif y % 10:
+        ending = TENS[y // 10] + " " + DAYS[y % 10]
+    else:
+        ending = "сороковое пятидесятое шестидесятое семидесятое восьмидесятое девяностое".split()[y // 10 - 4]
+    ending = ending[:-2] + ("ьего" if ending.endswith("тье") else "ого")
+    return f"{ordinal(day)} {MONTHS[month]} две тысячи {ending} года"
+
+
+def spoken(text):
+    text = re.sub(r"\b(\d\d)\.(\d\d)\.(\d{4})\b", date_words, text)
+    text = re.sub(r"\d+", lambda m: number(m[0]), text)
+    return text.replace("%", " процентов")
+
+
 def synthesize(text):
+    text = spoken(text)
     global model
     import torch
     if model is None:

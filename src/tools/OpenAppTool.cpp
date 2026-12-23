@@ -35,6 +35,19 @@ DirectCall OpenAppTool::match(const std::string& input, const std::string& norma
             rest = input.substr(verb.size() + next + std::string(" и ").size());
             subject.resize(next);
         }
+        for (int i=0; i<3; ++i) {
+            bool stripped=false;
+            for (std::string prefix : {"ещё один ", "еще один ", "ещё одну ", "еще одну ",
+                    "ещё одно ", "еще одно ", "новое окно ", "новый ", "новую ", "новое ",
+                    "второй ", "вторую ", "ещё ", "еще ", "один ", "одну "}) {
+                if (subject.starts_with(prefix) && subject.size()>prefix.size()) {
+                    subject.erase(0,prefix.size());
+                    stripped=true;
+                    break;
+                }
+            }
+            if (!stripped) break;
+        }
         if (subject == "сам" || subject == "его" || subject == "её" || subject == "ее") return {nullptr, rest, true};
         return {{{"name", subject}}, rest};
     }
