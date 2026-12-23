@@ -60,7 +60,6 @@ Intent IntentRouter::route(std::string request, bool follow_up) const {
     std::string catalog;
     for (const auto& id : tools_.names()) {
         const auto* tool = tools_.find(id);
-        if (!tool->routable()) continue;
         auto match = tool->match(request, normalized, follow_up);
         if (!match.args.is_null() || match.needs_history) {
             if (!intent.name.empty()) return {IntentKind::Clarify, request};
@@ -69,7 +68,7 @@ Intent IntentRouter::route(std::string request, bool follow_up) const {
             intent.use_history = match.needs_history;
             intent.direct = std::move(match);
         }
-        catalog += id + " — " + tool->description() + "\n";
+        if (tool->routable()) catalog += id + " — " + tool->description() + "\n";
     }
     if (intent.kind == IntentKind::Tool) return intent;
 
